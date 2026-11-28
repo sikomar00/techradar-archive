@@ -25,6 +25,16 @@ test("키가 없거나 비었거나 모양이 이상하면 null — 부르지 �
   for (const key of [undefined, "", "   ", "짧음", "has space in the middle 0123456789", "line\nbreak_0123456789012345", `"${KEY}"`]) {
     assert.equal(createGeminiClient({ GEMINI_API_KEY: key }), null, String(key));
   }
+  for (const key of [`GEMINI_API_KEY=${KEY}`, `${KEY}"`]) {
+    assert.equal(createGeminiClient({ GEMINI_API_KEY: key }), null, key);
+  }
+});
+
+test("새 형식 키(AQ.…, 점 포함)도 받아서 머리글로 보낸다", async () => {
+  const dotted = "AQ.Ab8RN6_not_a_real_key.0123456789-abcdefghij"; // 가짜 값(모양만 맞다)
+  const f = fakeFetch(() => json(answer));
+  await createGeminiClient({ GEMINI_API_KEY: dotted }, f.impl)!.complete(PROMPT);
+  assert.equal(headersOf(f.calls[0])["x-goog-api-key"], dotted);
 });
 
 test("요청 모양: generateContent, 키는 머리글에만, 도구 없이 글만 주고받는다(SPEC-9)", async () => {
