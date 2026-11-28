@@ -5,7 +5,8 @@ import { getBrowserSupabase } from "@/lib/supabase/client";
 import { safeNext } from "@/lib/auth/safe-next";
 
 // 포트폴리오 체험용 로그인. 팀이 끝난 뒤에도 링크를 누른 사람이 바로 써 볼 수 있게 했다.
-// - 둘러보기: 방문자마다 따로 만드는 익명 계정(일반 회원 권한). AI 하루 한도도 사람마다 따로 센다. 하루 지나면 지운다.
+// - 둘러보기: 방문자마다 따로 만드는 익명 계정(일반 회원 권한). AI 하루 한도도 사람마다 따로 센다.
+//   익명 계정은 지우지 않는다(이력 표 다수가 profiles를 cascade 없이 참조하고 감사 기록은 추가 전용이라).
 // - 관리자로 둘러보기: 공용 체험 관리자 계정. 화면은 다 보이지만 운영을 바꾸는 관리자 동작은 서버가 막는다(lib/server/portfolio-demo.ts).
 // 공용 계정의 비밀번호는 일부러 공개한다.
 const DEMO_ADMIN_EMAIL = "demo-admin@example.com";
@@ -45,7 +46,7 @@ export default function DemoLoginButtons({ next }: { next?: string }) {
           {busy === "admin" ? "들어가는 중…" : "관리자로 둘러보기"}
         </button>
       </div>
-      <p className="muted">둘러보기는 나만 쓰는 임시 계정이라 하루 뒤 지워져요. 관리자 체험은 화면만 보고, 운영을 바꾸는 동작은 막혀 있어요.</p>
+      <p className="muted">둘러보기는 방문자마다 따로 만들어지는 임시 계정이에요. 관리자 체험은 화면을 모두 볼 수 있고, 운영을 바꾸는 동작은 막혀 있어요.</p>
       {message && <p role="status">{message}</p>}
     </section>
   );
