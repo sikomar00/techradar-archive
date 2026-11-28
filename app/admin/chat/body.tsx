@@ -8,7 +8,7 @@ import { ChatForm } from "./chat-form";
 
 export const TITLE = "위키 챗봇";
 const PROVES = "답이 위키 안의 출처 쪽에서만 오고, 없으면 지어내지 않고, 문서끼리 다르면 양쪽 출처를 함께 말한다는 것";
-const LEAD = "프로젝트 위키(wiki/)에서 맞는 쪽을 찾아 그 쪽만 Claude에 보내 답해요. 답 아래에 출처 쪽이 나오고, 위키에 없으면 \"위키에 없습니다\"라고 해요.";
+const LEAD = "프로젝트 위키(wiki/)에서 맞는 쪽을 찾아 그 쪽만 AI에 보내 답해요. 답 아래에 출처 쪽이 나오고, 위키에 없으면 \"위키에 없습니다\"라고 해요.";
 const TOOLBAR = { links: [{ href: "/admin/demo", label: "실패 시연과 채점" }, { href: "/admin/simulator", label: "시뮬레이터" }] };
 
 /** usedToday: 오늘 쓴 질문 수(성공 + 셀 수 있었던 실패). failedToday: 실패한 질문 수, 못 읽었으면 null */

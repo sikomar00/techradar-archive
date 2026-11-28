@@ -11,6 +11,7 @@ import { CLASSIFY_NOW_BUDGET_MS, classifyCatalog } from "@/lib/server/classify-s
 import { notifyRelationConfirmed } from "@/lib/server/relation-opportunity";
 import { getServiceSupabase } from "@/lib/server/service-supabase";
 import { flashQuery } from "@/lib/server/admin-flash";
+import { PORTFOLIO_DEMO_BLOCKED, isPortfolioDemoAdmin } from "@/lib/server/portfolio-demo";
 
 const PAGE = "/admin/classify";
 const FAIL_TEXT: Record<string, string> = {
@@ -27,6 +28,7 @@ const go = (key: "error" | "info", msg: string): never => redirect(`${PAGE}?${fl
 /** 관리자가 아니면 아무것도 하지 않고 돌려보낸다. 관리자면 본인 연결 + 기록용 서버 연결. */
 function ctxOf(gate: AdminGate): EditCtx {
   if ("blocked" in gate) return go("error", "관리자만 할 수 있어요.");
+  if (isPortfolioDemoAdmin(gate.user.id)) return go("error", PORTFOLIO_DEMO_BLOCKED);
   return { db: gate.db, audit: getServiceSupabase(), userId: gate.user.id };
 }
 

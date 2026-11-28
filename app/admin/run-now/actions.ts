@@ -8,6 +8,7 @@ import { classifyAfterBatch } from "@/lib/server/classify-store";
 import { getCurrentUser } from "@/lib/server/current-user";
 import { getServiceSupabase } from "@/lib/server/service-supabase";
 import { flashQuery } from "@/lib/server/admin-flash";
+import { PORTFOLIO_DEMO_BLOCKED, isPortfolioDemoAdmin } from "@/lib/server/portfolio-demo";
 
 const PAGE = "/admin/run-now";
 const back = (key: "error" | "info", text: string) => redirect(`${PAGE}?${flashQuery(key, maskSecrets(text))}`);
@@ -16,6 +17,7 @@ export async function runNowAction(): Promise<void> {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   if (user.role !== "admin") return back("error", "관리자만 할 수 있어요.");
+  if (isPortfolioDemoAdmin(user.id)) return back("error", PORTFOLIO_DEMO_BLOCKED);
   const db = getServiceSupabase();
   if (!db) return back("error", "서비스 키가 없어요. 서버 설정(.env.local)을 확인해 주세요.");
   let target: string;

@@ -10,6 +10,7 @@ import { runBatch, type Collector } from "@/lib/schedule/run-batch";
 import { getCurrentUser } from "@/lib/server/current-user";
 import { getServiceSupabase } from "@/lib/server/service-supabase";
 import { flashQuery } from "@/lib/server/admin-flash";
+import { PORTFOLIO_DEMO_BLOCKED, isPortfolioDemoAdmin } from "@/lib/server/portfolio-demo";
 
 const PAGE = "/admin/demo";
 const back = (key: "error" | "info", text: string) => redirect(`${PAGE}?${flashQuery(key, maskSecrets(text))}`);
@@ -18,6 +19,7 @@ async function adminWithSwitch() {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   if (user.role !== "admin") return back("error", "관리자만 할 수 있어요.");
+  if (isPortfolioDemoAdmin(user.id)) return back("error", PORTFOLIO_DEMO_BLOCKED);
   if (!isDemoSwitchEnabled(process.env)) return back("error", "시연 스위치가 꺼져 있어요(운영 배포이거나 ENABLE_FAIL_DEMO가 true가 아님).");
   return user;
 }

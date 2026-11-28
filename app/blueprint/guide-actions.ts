@@ -6,7 +6,7 @@ import { GUIDE_TECHS, type GuideTech } from "@/lib/ai/build-guide-prompt";
 import type { GuideReply } from "@/lib/ai/parse-guide-response";
 import { catalogToPool } from "@/lib/blueprint/catalog-pool";
 import { PREVIEW_NO_SAVE } from "@/lib/dev/login-preview";
-import { createAnthropicClient } from "@/lib/server/anthropic-client";
+import { createAiClient } from "@/lib/server/ai-provider";
 import { talkToGuide } from "@/lib/server/blueprint-guide";
 import { readAllowedTechIds, readBlueprintPage, type PoolTech } from "@/lib/server/blueprints";
 import { getCurrentUser, isLoginPreview } from "@/lib/server/current-user";
@@ -36,7 +36,7 @@ export async function guideTurnAction(turns: unknown, stages: unknown): Promise<
   if (!user) return { ok: false, message: "로그인하면 가이드와 같이 설계할 수 있어요." };
   const serviceDb = getServiceSupabase();
   if (!serviceDb) return { ok: false, message: BUSY };
-  const r = await talkToGuide({ serviceDb, ai: createAnthropicClient() }, { userId: user.id, turns, stages, loadTechs: () => guideTechs(user.id) });
+  const r = await talkToGuide({ serviceDb, ai: createAiClient() }, { userId: user.id, turns, stages, loadTechs: () => guideTechs(user.id) });
   if (r.status === "failed" && r.techs === "unread") return { ok: false, message: "기술 목록을 불러오지 못해 가이드가 대답하지 않았어요(기술이 없다는 뜻이 아니에요). 잠시 뒤 다시 말해 주세요." };
   if (r.status === "ok") return { ok: true, reply: r.reply, techs: Object.fromEntries(r.techs.filter((t) => r.reply.techs.some((p) => p.id === t.id)).map((t) => [t.id, { name: t.name, grade: t.grade }])) };
   if (r.status === "refused" && r.reason === "user_limit") return { ok: false, message: `오늘은 가이드와 ${BLUEPRINT_GUIDE_PER_USER_PER_DAY}번 모두 이야기했어요. 내일 0시(한국 시간)부터 다시 돼요.` };

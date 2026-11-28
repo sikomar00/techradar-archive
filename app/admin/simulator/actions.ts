@@ -9,6 +9,7 @@ import { getServiceSupabase } from "@/lib/server/service-supabase";
 import { clearSimulated, runSimulator } from "@/lib/server/simulator";
 import { runOpportunitySimulator } from "@/lib/server/simulator-opportunity";
 import { flashQuery } from "@/lib/server/admin-flash";
+import { PORTFOLIO_DEMO_BLOCKED, isPortfolioDemoAdmin } from "@/lib/server/portfolio-demo";
 
 const PAGE = "/admin/simulator";
 const back = (key: "error" | "cleared", text: string) => redirect(`${PAGE}?${flashQuery(key, maskSecrets(text))}`);
@@ -17,6 +18,7 @@ async function adminAndDb() {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   if (user.role !== "admin") return back("error", "관리자만 할 수 있어요.");
+  if (isPortfolioDemoAdmin(user.id)) return back("error", PORTFOLIO_DEMO_BLOCKED);
   const db = getServiceSupabase();
   if (!db) return back("error", "서비스 키가 없어요. 서버 설정(.env.local)을 확인해 주세요.");
   return { user, db };

@@ -6,7 +6,7 @@ import type { AlertView } from "@/lib/alerts/to-alert-view";
 export function DraftCard({ card }: { card: NonNullable<AlertView["draftCard"]> }) {
   return (
     <article className="card" aria-labelledby="draft-title">
-      <h2 id="draft-title">대응안 초안 <span className="badge badge-neutral">Claude가 만든 초안</span></h2>
+      <h2 id="draft-title">대응안 초안 <span className="badge badge-neutral">AI가 만든 초안</span></h2>
       {card.state === "missing" ? (
         <p className="muted">{DRAFT_MISSING_TEXT}</p>
       ) : (

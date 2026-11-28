@@ -6,6 +6,7 @@ import { readStoredEdges, type StoredEdges } from "@/lib/eval/stored-edges";
 import { getCurrentUser } from "@/lib/server/current-user";
 import { fsReader, runScoring } from "@/lib/server/eval-run";
 import { getServiceSupabase } from "@/lib/server/service-supabase";
+import { PORTFOLIO_DEMO_BLOCKED, isPortfolioDemoAdmin } from "@/lib/server/portfolio-demo";
 
 /** stored: `npm run eval`이 저장해 둔 경계 사례 결과. 화면에서는 다시 돌리지 않는다(lib/eval/stored-edges.ts 머리 주석) */
 export type EvalState = { ok: true; runId: string; score: Score; when: string; stored: StoredEdges } | { ok: false; message: string } | null;
@@ -13,6 +14,7 @@ export type EvalState = { ok: true; runId: string; score: Score; when: string; s
 export async function runEvalAction(_prev: EvalState): Promise<EvalState> {
   const user = await getCurrentUser();
   if (!user || user.role !== "admin") return { ok: false, message: "관리자만 할 수 있어요." };
+  if (isPortfolioDemoAdmin(user.id)) return { ok: false, message: PORTFOLIO_DEMO_BLOCKED };
   const db = getServiceSupabase();
   if (!db) return { ok: false, message: "서비스 키가 없어요. 서버 설정(.env.local)을 확인해 주세요." };
   try {

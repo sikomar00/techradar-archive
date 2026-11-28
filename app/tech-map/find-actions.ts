@@ -6,7 +6,7 @@ import { buildFindPrompt, parseFindResponse, readFindTurns, type FindReply, type
 import { PREVIEW_NO_SAVE } from "@/lib/dev/login-preview";
 import { categoryNames, UNSORTED } from "@/lib/map/build-map";
 import { askWithSlot } from "@/lib/server/ai-slot";
-import { createAnthropicClient } from "@/lib/server/anthropic-client";
+import { createAiClient } from "@/lib/server/ai-provider";
 import { getCurrentUser, isLoginPreview } from "@/lib/server/current-user";
 import { readGuestMap } from "@/lib/server/guest-map";
 import { getServiceSupabase } from "@/lib/server/service-supabase";
@@ -36,7 +36,7 @@ export async function findOnMapAction(turns: unknown): Promise<FindResult> {
   if (!serviceDb) return { ok: false, message: BUSY };
   let techs: FindTech[] = [];
   const r = await askWithSlot(
-    { serviceDb, ai: createAnthropicClient() },
+    { serviceDb, ai: createAiClient() },
     {
       purpose: "map_find", userId: user.id, limit: MAP_FIND_PER_USER_PER_DAY,
       build: async () => { techs = await mapTechs(); return { ...buildFindPrompt(talk, techs), ...FIND_CALL }; },

@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AiClient } from "../ai/ai-client.ts";
 import { decideAlerts, type NewAlert } from "../alerts/decide-alerts.ts";
 import { readChange, readExistingAlertKeys, readUsages, writeAlerts, type Row } from "./alert-db.ts";
-import { createAnthropicClient } from "./anthropic-client.ts";
+import { createAiClient } from "./ai-provider.ts";
 import { generateDraft } from "./draft.ts";
 import { createOpportunityAlerts } from "./opportunity-alerts.ts";
 import { recordStep } from "./run-log.ts";
@@ -30,7 +30,7 @@ const CHANGE_KINDS: Record<"security" | "model_eol", string[]> = { security: ["g
 
 /** 바깥에 기대는 두 가지(Claude 클라이언트 만들기·초안 만들기). 시험에서 바꿔 끼운다 */
 export type AlertDeps = { aiClient: () => AiClient | null; generateDraft: typeof generateDraft };
-const realDeps: AlertDeps = { aiClient: () => createAnthropicClient(), generateDraft };
+const realDeps: AlertDeps = { aiClient: () => createAiClient(), generateDraft };
 
 function toAlertRow(changeId: string, alert: NewAlert, runId: string | undefined): Row {
   const row: Row = { user_id: alert.userId, change_id: changeId, my_technology_id: alert.myTechnologyId, kind: alert.kind, dedupe_key: alert.dedupeKey };

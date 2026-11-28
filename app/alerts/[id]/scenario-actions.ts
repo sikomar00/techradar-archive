@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { PREVIEW_NO_SAVE } from "@/lib/dev/login-preview";
 import { getCurrentUser, isLoginPreview } from "@/lib/server/current-user";
-import { createAnthropicClient } from "@/lib/server/anthropic-client";
+import { createAiClient } from "@/lib/server/ai-provider";
 import { generateScenario } from "@/lib/server/scenario";
 import { getServiceSupabase } from "@/lib/server/service-supabase";
 import { getServerSupabase } from "@/lib/supabase/server";
@@ -25,7 +25,7 @@ export async function requestScenario(_previous: ScenarioState, formData: FormDa
   const serviceDb = getServiceSupabase();
   if (!serviceDb) return { message: UNAVAILABLE, tone: "info" };
   const userDb = (await getServerSupabase())!;
-  const result = await generateScenario({ userDb, serviceDb, ai: createAnthropicClient() }, { alertId, userId: user.id });
+  const result = await generateScenario({ userDb, serviceDb, ai: createAiClient() }, { alertId, userId: user.id });
   revalidatePath(`/alerts/${alertId}`);
   if (result.status === "created") return { message: null, tone: "info" };
   if (result.status === "failed") return { message: "적용 시나리오를 만들지 못했어요. 알림과 판단은 그대로예요. 잠시 뒤에 다시 요청해 주세요.", tone: "error" };

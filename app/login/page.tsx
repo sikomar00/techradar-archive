@@ -1,4 +1,5 @@
 import { isTestLoginEnabled } from "@/lib/env";
+import DemoLoginButtons from "./demo-login-buttons";
 import GoogleLoginButton from "./google-login-button";
 import TestLoginForm from "./test-login-form";
 
@@ -17,6 +18,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       {/* design.md 18절 로그인(IA-1): 서비스 한 줄 설명과 개인정보 안내 */}
       <p>프로젝트에 깐 AI 코딩 도구를 지키고, 고르고, 옮겨요. 위험·새 버전·대안을 한 지도에서 보고, 내가 승인한 것만 바꿔요.</p>
       {error && <p role="alert" className="notice notice-error">{ERROR_TEXT[error] ?? ERROR_TEXT.google}</p>}
+      <DemoLoginButtons next={next} />
+      <h2>팀원 로그인</h2>
       <GoogleLoginButton next={next} />
       <ul className="muted">
         <li>이메일은 로그인에만 써요.</li>

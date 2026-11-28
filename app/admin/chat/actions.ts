@@ -2,7 +2,7 @@
 // 위키 챗봇 묻기(IA-18, PRD-F31). 관리자(= 팀원)만. 서비스 키는 ai_calls 세기·쓰기에만 쓰고, 내 질문 기록은 관리자 본인 클라이언트로 쓴다.
 import { revalidatePath } from "next/cache";
 import { adminGate } from "@/lib/server/admin-gate";
-import { createAnthropicClient } from "@/lib/server/anthropic-client";
+import { createAiClient } from "@/lib/server/ai-provider";
 import { askWiki } from "@/lib/server/chat";
 import { getServiceSupabase } from "@/lib/server/service-supabase";
 import { readWikiPages } from "@/lib/server/wiki-pages";
@@ -27,7 +27,7 @@ export async function askWikiAction(_previous: ChatState, formData: FormData): P
   if (!serviceDb) return { ok: false, message: "서버 연결 설정이 없어 지금은 물을 수 없어요." };
   const question = String(formData.get("question") ?? "");
   const result = await askWiki(
-    { userDb: gate.db, serviceDb, ai: createAnthropicClient(), pages: readWikiPages(process.cwd()) },
+    { userDb: gate.db, serviceDb, ai: createAiClient(), pages: readWikiPages(process.cwd()) },
     { userId: gate.user.id, question },
   );
   revalidatePath("/admin/chat");

@@ -204,3 +204,8 @@
 .ko-overview details { margin-top: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
 .ko-overview summary { cursor: pointer; width: fit-content; line-height: var(--hit-sm); } /* 기본 펼침 화살표를 남겨 눌리는 줄로 보이게 */
 .ko-overview details > p { margin: 0 0 var(--sp-1); }
+
+/* 포트폴리오 체험 로그인(app/login/demo-login-buttons.tsx) */
+.page .demo-login { margin: 16px 0 24px; padding: 16px; border: 1px solid var(--color-border, currentColor); border-radius: 8px; }
+.page .demo-login h2 { margin-top: 0; }
+.page .demo-login-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }

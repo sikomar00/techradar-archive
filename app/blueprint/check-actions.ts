@@ -4,7 +4,7 @@
 import { BLUEPRINT_CHECK_PER_USER_PER_DAY } from "@/lib/ai/decide-ai-call";
 import { PREVIEW_NO_SAVE } from "@/lib/dev/login-preview";
 import { countChecksToday, generateBlueprintCheck, loadBlueprintFacts, readLatestCheck, toStoredFact, type LatestCheck, type StoredFact } from "@/lib/server/blueprint-check";
-import { createAnthropicClient } from "@/lib/server/anthropic-client";
+import { createAiClient } from "@/lib/server/ai-provider";
 import { getCurrentUser, isLoginPreview } from "@/lib/server/current-user";
 import { getServiceSupabase } from "@/lib/server/service-supabase";
 import { getServerSupabase } from "@/lib/supabase/server";
@@ -43,7 +43,7 @@ export async function runCheckAction(blueprintId: string): Promise<CheckRun> {
   const userDb = await getServerSupabase();
   const serviceDb = getServiceSupabase();
   if (!userDb || !serviceDb) return { message: UNAVAILABLE, tone: "info" };
-  const result = await generateBlueprintCheck({ userDb, serviceDb, ai: createAnthropicClient() }, { blueprintId: String(blueprintId ?? ""), userId: user.id });
+  const result = await generateBlueprintCheck({ userDb, serviceDb, ai: createAiClient() }, { blueprintId: String(blueprintId ?? ""), userId: user.id });
   if (result.status === "created") return { message: null, tone: "info" };
   if (result.status === "reused") return { message: "같은 내용이라 이전 점검 결과를 다시 보여 드려요. 오늘 횟수는 쓰지 않았어요.", tone: "info" };
   if (result.status === "failed") return { message: "점검을 받지 못했어요. 청사진은 그대로예요. 잠시 뒤에 다시 눌러 주세요.", tone: "error" };

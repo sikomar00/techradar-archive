@@ -10,7 +10,7 @@ import { AddRuleForm, AuditList, ClassifyNowForm, ConfirmRelationForm, RULE_KO, 
 export const TITLE = "분류 확인";
 const LEAD = "지도 분류가 비어 있거나 사람이 확인해야 하는 것들이에요. 갈래 정하기, 같은 역할 확정, 규칙 고치기는 사유를 남겨야 해요.";
 const PROVES = "지도 분류를 사람이 고치면 담당자 · 시각 · 사유가 남는다는 것";
-const MADE_BY_KO: Record<string, string> = { seed: "처음 자료", rule: "규칙", ai: "Claude 제안", admin: "관리자" };
+const MADE_BY_KO: Record<string, string> = { seed: "처음 자료", rule: "규칙", ai: "AI 제안", admin: "관리자" };
 const TOOLBAR = { links: [{ href: "/admin/members", label: "회원과 권한" }, { href: "/admin/observations", label: "수집 자료" }] };
 
 export type ClassifyData = Awaited<ReturnType<typeof readClassify>>;

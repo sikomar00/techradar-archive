@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { adminGate } from "@/lib/server/admin-gate";
 import { GRANT_TEXT, REVOKE_TEXT, grantAdmin, revokeAdmin } from "@/lib/server/admin-grant";
 import { flashQuery } from "@/lib/server/admin-flash";
+import { PORTFOLIO_DEMO_BLOCKED, isPortfolioDemoAdmin } from "@/lib/server/portfolio-demo";
 
 const PAGE = "/admin/members";
 const go = (key: "error" | "info", msg: string): never => redirect(`${PAGE}?${flashQuery(key, msg)}`);
@@ -13,6 +14,7 @@ const go = (key: "error" | "info", msg: string): never => redirect(`${PAGE}?${fl
 export async function grantAdminAction(form: FormData): Promise<void> {
   const gate = await adminGate();
   if ("blocked" in gate) return go("error", gate.blocked === "no_db" ? GRANT_TEXT.no_db : GRANT_TEXT.forbidden);
+  if (isPortfolioDemoAdmin(gate.user.id)) return go("error", PORTFOLIO_DEMO_BLOCKED);
   if (form.get("confirm") !== "yes") return go("error", "\"관리자 권한을 준다는 것을 확인했어요\"에 체크해 주세요. 아무것도 바뀌지 않았어요.");
   const result = await grantAdmin(gate.db, String(form.get("id") ?? ""), String(form.get("reason") ?? ""));
   revalidatePath(PAGE);
@@ -22,6 +24,7 @@ export async function grantAdminAction(form: FormData): Promise<void> {
 export async function revokeAdminAction(form: FormData): Promise<void> {
   const gate = await adminGate();
   if ("blocked" in gate) return go("error", gate.blocked === "no_db" ? REVOKE_TEXT.no_db : REVOKE_TEXT.forbidden);
+  if (isPortfolioDemoAdmin(gate.user.id)) return go("error", PORTFOLIO_DEMO_BLOCKED);
   if (form.get("confirm") !== "yes") return go("error", "\"관리자 권한을 거둔다는 것을 확인했어요\"에 체크해 주세요. 아무것도 바뀌지 않았어요.");
   const result = await revokeAdmin(gate.db, String(form.get("id") ?? ""), String(form.get("reason") ?? ""));
   revalidatePath(PAGE);
