@@ -40,7 +40,7 @@ export function ShareReceiver() {
     const errs: string[] = [];
     const got: string[] = [];
     for (const entry of entries) {
-      if (entry.dropped > 0) errs.push(`20MB가 넘거나 10장을 넘은 사진 ${entry.dropped}장은 받지 않았어요.`);
+      if (entry.dropped > 0) errs.push(`너무 크거나(사진 20MB · 글 파일 100KB) 10장을 넘은 파일 ${entry.dropped}개는 받지 않았어요.`);
       let textLeft = (entry.url + entry.text + entry.title).trim().length > 0;
       if (textLeft) {
         try {

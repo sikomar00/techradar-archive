@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 
 const ERRORS: Record<string, string> = {
   empty: "받은 내용이 없어요. 링크나 캡처 사진을 공유해 주세요.",
-  "too-big": "사진이 너무 커서(20MB 넘음) 받지 않았어요.",
+  "too-big": "파일이 너무 커서(사진 20MB · 글 파일 100KB 넘음) 받지 않았어요.",
   receive: "공유를 받지 못했어요. 다시 공유해 주세요.",
   "no-worker": "이 폰에서 아직 공유 받을 준비가 안 됐어요. TechRadar 수집함을 한 번 연 뒤 다시 공유해 주세요.",
 };
