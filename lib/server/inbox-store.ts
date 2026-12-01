@@ -46,6 +46,23 @@ export async function addPastedLinks(db: SupabaseClient, ownerId: string, urls: 
   return { ok: true, added, already: urls.length - added };
 }
 
+/** 폰 공유로 받은 링크(4단계, ADR 0050): 붙여 넣기와 같이 넣고, 새 카드 · 이미 있던 카드의 id를 모두 돌려준다(공유 화면이 메모를 달 때 씀) */
+export type AddSharedLinksResult = { ok: true; added: number; already: number; ids: string[] } | { ok: false; error: string };
+export async function addSharedLinks(db: SupabaseClient, ownerId: string, urls: string[]): Promise<AddSharedLinksResult> {
+  const r = await addPastedLinks(db, ownerId, urls);
+  if (!r.ok) return r;
+  const { data, error } = await db.from("inbox_items").select("id").eq("owner_id", ownerId).eq("is_example", false).in("url", urls);
+  if (error) return { ok: true, added: r.added, already: r.already, ids: [] }; // 카드는 들어갔다: 메모만 못 단다
+  return { ok: true, added: r.added, already: r.already, ids: ((data ?? []) as { id: string }[]).map((d) => d.id) };
+}
+
+/** 메모 한 줄 달기 · 고치기 · 지우기(null)(PRD-F54). 주인 카드 · 예시 아님만. 바꾼 카드 수, 못 쓰면 null */
+export async function setInboxNote(db: SupabaseClient, ownerId: string, itemIds: string[], note: string | null): Promise<number | null> {
+  if (itemIds.length === 0) return 0;
+  const { data, error } = await db.from("inbox_items").update({ note }).eq("owner_id", ownerId).eq("is_example", false).in("id", itemIds).select("id");
+  return error ? null : (data?.length ?? 0);
+}
+
 /** 주인의 카드(예시 제외)와 뽑은 도구, 최근 것부터. 못 읽으면 던진다(빈 목록으로 단정하지 않음, 불변 2) */
 export async function listInboxItems(db: SupabaseClient, ownerId: string): Promise<InboxItem[]> {
   const { data, error } = await db
@@ -181,7 +198,8 @@ export async function countPendingItems(db: SupabaseClient, ownerId: string): Pr
 export const CAPTURE_BUCKET = "inbox-captures";
 const SIGNED_SECONDS = 600;
 
-export type AddCaptureResult = { ok: true; added: boolean } | { ok: false; error: string };
+/** itemId: 새로 만든 카드 또는 같은 사진으로 이미 있던 카드(공유 화면이 메모를 달 때 씀). 이미 있던 카드를 못 찾으면 null */
+export type AddCaptureResult = { ok: true; added: boolean; itemId: string | null } | { ok: false; error: string };
 
 /** 캡처 한 장 저장: 파일을 먼저 올리고(같은 내용이면 같은 이름이라 덮어써도 같다) 카드를 만든다. 같은 사진은 카드 한 장(불변 3).
  *  순서가 반대면 파일 없는 카드가 생길 수 있다. 카드가 실패하면 파일만 남는데, 다음에 같은 사진을 올리면 그 파일을 다시 쓴다 */
@@ -194,7 +212,9 @@ export async function addCapture(db: SupabaseClient, ownerId: string, bytes: Uin
     .upsert([{ owner_id: ownerId, kind: "image", image_path: path, image_sha256: sha }], { onConflict: "owner_id,image_sha256", ignoreDuplicates: true })
     .select("id");
   if (error) return { ok: false, error: `캡처 카드를 만들지 못함: ${error.message}` };
-  return { ok: true, added: (data?.length ?? 0) > 0 };
+  if ((data?.length ?? 0) > 0) return { ok: true, added: true, itemId: (data![0] as { id: string }).id };
+  const had = await db.from("inbox_items").select("id").eq("owner_id", ownerId).eq("image_sha256", sha).eq("is_example", false).limit(1);
+  return { ok: true, added: false, itemId: had.error ? null : ((had.data?.[0] as { id: string } | undefined)?.id ?? null) };
 }
 
 /** 정리할 캡처 파일을 읽는다. 경로가 주인 폴더가 아니면 읽지 않는다(서비스 키라 마지막 거름망). 못 읽으면 던진다 */

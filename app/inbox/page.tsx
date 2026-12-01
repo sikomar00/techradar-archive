@@ -1,6 +1,7 @@
 import { PreviewOnly } from "@/app/dev/preview-only";
 import { isPreviewUser } from "@/lib/dev/login-preview";
 import { linkKindOf } from "@/lib/domain/inbox-link";
+import { NOTE_MAX } from "@/lib/domain/inbox-share";
 import { suggestOfficialAddress } from "@/lib/domain/official-address";
 import { PASTE_MAX_LINES } from "@/lib/domain/inbox-paste";
 import { getCurrentUser } from "@/lib/server/current-user";
@@ -10,7 +11,8 @@ import { BODY_MAX, type CategoryGroup, type InboxItem, type InboxStatus, type In
 import { isOwner } from "@/lib/server/owner";
 import { getServiceSupabase } from "@/lib/server/service-supabase";
 import { LoginNeeded } from "../login/login-needed";
-import { attachInboxTextAction, deleteInboxForeverAction, discardInboxAction, restoreInboxAction, retryInboxAction } from "./actions";
+import { ShareWorker } from "../share/share-worker";
+import { attachInboxTextAction, deleteInboxForeverAction, discardInboxAction, restoreInboxAction, retryInboxAction, updateInboxNoteAction } from "./actions";
 import { CaptureUpload } from "./capture-upload";
 import { InboxProcessor } from "./inbox-processor";
 import { PasteForm } from "./paste-form";
@@ -20,6 +22,7 @@ import "./inbox.css";
 // 수집함(IA-28, PRD-F51 · F59). 1단계: 주인만 링크를 붙여 넣어 카드로 모은다. 2단계: 화면을 열면 "정리 전" 카드를 AI가 하나씩 정리한다
 // (도구 이름 · 한 줄 설명 · 분류 제안 · 지도 대조, PRD-F53 · F55 · F56). 못 읽은 링크는 카드에 본문 글을 붙여 넣어 정리(ADR 0047).
 // 3단계: 캡처 사진을 올리면 비공개 저장소에 두고 같은 방식으로 정리(PRD-F52, ADR 0048).
+// 4단계: 폰 공유로 받기(PRD-F50, ADR 0050) — 이 화면을 열면 공유 받기 서비스 워커를 준비한다. 카드마다 메모 한 줄(PRD-F54).
 // 5단계: 도구 줄마다 [관심 표시] · [지도로 올리기](PRD-F57), 카드마다 [버리기] · [되살리기] · [완전히 지우기](PRD-F58, ADR 0049). 버린 카드는 접어 둔다. 공유 받기는 4단계.
 // 주인이 아니면 DB를 부르기 전에 끝낸다(PRD-NF9, 불변 5). 예시 수집함(PRD-F60)은 6단계.
 export const maxDuration = 120; // 카드 하나 정리 = 링크 읽기 10초 + AI 30초 안팎 + 지도 대조 · 저장(PRD-NF10). AI가 느린 날을 위해 넉넉히
@@ -58,7 +61,8 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   return (
     <main className="page">
       <h1>수집함</h1>
-      <p className="muted">DM · 릴스로 받은 기술 링크를 모아 두는 곳이에요. 나에게만 보여요.</p>
+      <ShareWorker />
+      <p className="muted">DM · 릴스로 받은 기술 링크를 모아 두는 곳이에요. 나에게만 보여요. 안드로이드에서 이 사이트를 홈 화면에 추가하면 갤러리 · 앱의 공유 목록에서 TechRadar로 바로 넣을 수 있어요.</p>
       <PasteForm maxLines={PASTE_MAX_LINES} />
       <CaptureUpload />
       <h2>모은 자료</h2>
@@ -106,7 +110,16 @@ function InboxCard({ item, categories }: { item: InboxItem; categories: Category
       ) : item.status === "review" ? (
         <p className="muted">{instagram ? INSTAGRAM_REASON : item.kind === "image" ? "이 캡처에서 도구를 찾지 못했어요." : "이 링크에서 도구를 찾지 못했어요."}</p>
       ) : null}
-      {item.note ? <p>{item.note}</p> : null}
+      {item.note ? <p className="inbox-note"><span className="muted">메모</span> {item.note}</p> : null}
+      <details className="inbox-note-edit">
+        <summary>{item.note ? "메모 고치기" : "메모 달기"}</summary>
+        <form action={updateInboxNoteAction}>
+          <input type="hidden" name="id" value={item.id} />
+          <label className="sr-only" htmlFor={`note-${item.id}`}>메모 한 줄</label>
+          <input id={`note-${item.id}`} name="note" defaultValue={item.note ?? ""} maxLength={NOTE_MAX} placeholder="한 줄 메모(비우고 저장하면 지워요)" />
+          <button type="submit" className="btn">저장</button>
+        </form>
+      </details>
       {item.status === "failed" ? (
         <form action={retryInboxAction} className="inbox-retry">
           <p className="muted">실패 이유: {item.failReason}</p>
