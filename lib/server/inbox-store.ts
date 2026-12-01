@@ -5,10 +5,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 // 주인 id로 한 번 더 거른다: 서비스 키는 RLS를 건너뛰므로 여기가 마지막 거름망이다.
 
 export type InboxStatus = "pending" | "review" | "promoted" | "discarded" | "failed";
-/** 카드에서 뽑은 도구 하나(2단계). category = "큰 갈래 › 세부 갈래", elsewhere = 같은 이름이 다른 카드에도 있음(PRD-F56) */
+/** 카드에서 뽑은 도구 하나(2단계). category = "큰 갈래 › 세부 갈래", elsewhere = 같은 이름이 다른 카드에도 있음(PRD-F56).
+ * mapBy = 지도와 어떻게 맞췄는지: key · repo는 확실, name(이름만 같음)이나 모름(null)은 다른 프로젝트일 수 있어 화면이 약하게 보여 준다 */
 export type InboxTool = {
   name: string; oneLiner: string | null; clue: string | null; type: string | null;
-  category: string | null; categoryBy: "rule" | "ai" | null; techId: string | null; mapChecked: boolean; elsewhere: boolean;
+  category: string | null; categoryBy: "rule" | "ai" | null; techId: string | null; mapBy: "key" | "repo" | "name" | null; mapChecked: boolean; elsewhere: boolean;
 };
 export type InboxItem = {
   id: string;
@@ -65,15 +66,19 @@ export async function listInboxItems(db: SupabaseClient, ownerId: string): Promi
   }));
 }
 
-type ExtractRow = { item_id: string; name: string; one_liner: string | null; clue: string | null; type: string | null; category_id: string | null; category_by: "rule" | "ai" | null; tech_id: string | null; map_checked: boolean };
+type ExtractRow = {
+  item_id: string; name: string; one_liner: string | null; clue: string | null; type: string | null;
+  category_id: string | null; category_by: "rule" | "ai" | null; tech_id: string | null; map_checked: boolean; map_by?: "key" | "repo" | "name" | null;
+};
+const EXTRACT_COLUMNS = "item_id, name, one_liner, clue, type, category_id, category_by, tech_id, map_checked";
 
 async function readTools(db: SupabaseClient, itemIds: string[]): Promise<Map<string, InboxTool[]>> {
-  const ex = await db.from("inbox_extracts")
-    .select("item_id, name, one_liner, clue, type, category_id, category_by, tech_id, map_checked")
-    .in("item_id", itemIds)
-    .order("position", { ascending: true });
+  const read = (columns: string) => db.from("inbox_extracts").select(columns).in("item_id", itemIds).order("position", { ascending: true });
+  let ex = await read(`${EXTRACT_COLUMNS}, map_by`);
+  // map_by 칸이 아직 없는 DB(마이그레이션 202612011400 전)면 그 칸 없이 읽는다: 맞춘 방법을 모르면 화면이 약하게 보여 준다(#135 방식)
+  if (ex.error?.code === "42703") ex = await read(EXTRACT_COLUMNS);
   if (ex.error) throw new Error(`뽑은 도구를 읽지 못함: ${ex.error.message}`);
-  const extracts = (ex.data ?? []) as ExtractRow[];
+  const extracts = (ex.data ?? []) as unknown as ExtractRow[]; // select 문자열을 합쳐 만들어 타입 추론이 안 된다
   const labels = extracts.some((e) => e.category_id) ? await categoryLabels(db) : new Map<string, string>();
   // 같은 도구 이름이 몇 개의 카드에 나오는지(한 카드 안의 겹침은 세지 않음)
   const cardsByName = new Map<string, Set<string>>();
@@ -87,7 +92,7 @@ async function readTools(db: SupabaseClient, itemIds: string[]): Promise<Map<str
     list.push({
       name: e.name, oneLiner: e.one_liner, clue: e.clue, type: e.type,
       category: e.category_id ? labels.get(e.category_id) ?? null : null, categoryBy: e.category_id ? e.category_by : null,
-      techId: e.tech_id, mapChecked: e.map_checked, elsewhere: (cardsByName.get(e.name.toLowerCase())?.size ?? 0) > 1,
+      techId: e.tech_id, mapBy: e.tech_id ? e.map_by ?? null : null, mapChecked: e.map_checked, elsewhere: (cardsByName.get(e.name.toLowerCase())?.size ?? 0) > 1,
     });
     out.set(e.item_id, list);
   }

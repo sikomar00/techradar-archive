@@ -96,7 +96,9 @@ function ToolLine({ tool }: { tool: InboxTool }) {
       <div className="inbox-tool-head">
         <strong>{tool.name}</strong>
         {tool.type ? <span className="badge badge-neutral">{TYPE_LABEL[tool.type] ?? tool.type}</span> : null}
-        {tool.techId ? <a href={`/tech/${tool.techId}`} className="badge badge-success">지도에 있음</a> : null}
+        {tool.techId && (tool.mapBy === "key" || tool.mapBy === "repo") ? <a href={`/tech/${tool.techId}`} className="badge badge-success">지도에 있음</a> : null}
+        {/* 이름으로만 맞춘 것은 다른 사람 프로젝트일 수 있다: 확실한 것과 구분해 약하게 */}
+        {tool.techId && tool.mapBy !== "key" && tool.mapBy !== "repo" ? <a href={`/tech/${tool.techId}`} className="badge badge-neutral" title="이름만 같아요. 다른 프로젝트일 수 있으니 열어서 확인해 주세요">이름이 같은 기술</a> : null}
         {!tool.mapChecked ? <span className="badge badge-warning">지도 대조 못 함</span> : null}
         {tool.elsewhere ? <span className="badge badge-pending">다른 카드에도 있음</span> : null}
       </div>

@@ -3,12 +3,12 @@ import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { addPastedLinks, listInboxItems } from "./inbox-store.ts";
 
-type Answer = { data: unknown; error: { message: string } | null };
+type Answer = { data: unknown; error: { message: string; code?: string } | null };
 type Call = { table: string; op: string; rows?: unknown; options?: unknown; select?: string; filters: [string, unknown][]; order?: unknown; limit?: number; in?: [string, unknown] };
 
 // 가짜 DB: 요청 모양을 남기고 정해 둔 답을 준다(taste-store.test.ts와 같은 방식)
-function fakeDb(answerOf: Answer | ((table: string) => Answer)) {
-  const answer = (table: string) => (typeof answerOf === "function" ? answerOf(table) : answerOf);
+function fakeDb(answerOf: Answer | ((table: string, call: Call) => Answer)) {
+  const answer = (table: string, call: Call) => (typeof answerOf === "function" ? answerOf(table, call) : answerOf);
   const calls: Call[] = [];
   const db = {
     from(table: string) {
@@ -21,7 +21,7 @@ function fakeDb(answerOf: Answer | ((table: string) => Answer)) {
         order: (c: string, o: unknown) => ((call.order = [c, o]), builder),
         limit: (n: number) => ((call.limit = n), builder),
         in: (c: string, v: unknown) => ((call.in = [c, v]), builder),
-        then: (resolve: (a: Answer) => unknown) => resolve(answer(table)),
+        then: (resolve: (a: Answer) => unknown) => resolve(answer(table, call)),
       };
       return builder;
     },
@@ -75,7 +75,7 @@ test("뽑은 도구: 분류 이름(큰 › 세부), 지도 대조, 다른 카드
     { id: "i2", created_at: "2026-12-01T01:00:00Z", kind: "link", url: "https://a.example/2", title: "글 2", status: "review", note: null, fail_reason: null },
   ];
   const extracts = [
-    { item_id: "i1", name: "Mem0", one_liner: "기억", clue: null, type: "sdk", category_id: "c-mem", category_by: "ai", tech_id: "t1", map_checked: true },
+    { item_id: "i1", name: "Mem0", one_liner: "기억", clue: null, type: "sdk", category_id: "c-mem", category_by: "ai", tech_id: "t1", map_checked: true, map_by: "repo" },
     { item_id: "i1", name: "pg-mcp", one_liner: null, clue: null, type: null, category_id: null, category_by: null, tech_id: null, map_checked: false },
     { item_id: "i2", name: "mem0", one_liner: null, clue: null, type: null, category_id: null, category_by: null, tech_id: null, map_checked: true },
   ];
@@ -84,10 +84,20 @@ test("뽑은 도구: 분류 이름(큰 › 세부), 지도 대조, 다른 카드
   const [first, second] = await listInboxItems(db, OWNER);
   assert.equal(first.title, "글 1");
   assert.deepEqual(first.tools, [
-    { name: "Mem0", oneLiner: "기억", clue: null, type: "sdk", category: "AI 작업 방식 › 메모리·컨텍스트", categoryBy: "ai", techId: "t1", mapChecked: true, elsewhere: true },
-    { name: "pg-mcp", oneLiner: null, clue: null, type: null, category: null, categoryBy: null, techId: null, mapChecked: false, elsewhere: false },
+    { name: "Mem0", oneLiner: "기억", clue: null, type: "sdk", category: "AI 작업 방식 › 메모리·컨텍스트", categoryBy: "ai", techId: "t1", mapBy: "repo", mapChecked: true, elsewhere: true },
+    { name: "pg-mcp", oneLiner: null, clue: null, type: null, category: null, categoryBy: null, techId: null, mapBy: null, mapChecked: false, elsewhere: false },
   ]);
   assert.equal(second.tools[0].elsewhere, true);
+});
+
+test("map_by 칸이 아직 없는 DB면 그 칸 없이 다시 읽고, 맞춘 방법은 모름(null)으로", async () => {
+  const row = { id: "i1", created_at: "x", kind: "link", url: "u", title: null, status: "review", note: null, fail_reason: null };
+  const ex = { item_id: "i1", name: "Mem0", one_liner: null, clue: null, type: null, category_id: null, category_by: null, tech_id: "t1", map_checked: true };
+  const { db, calls } = fakeDb((t, call) => t === "inbox_items" ? { data: [row], error: null }
+    : call.select?.includes("map_by") ? { data: null, error: { message: "column inbox_extracts.map_by does not exist", code: "42703" } } : { data: [ex], error: null });
+  const [item] = await listInboxItems(db, OWNER);
+  assert.deepEqual(item.tools.map((x) => [x.techId, x.mapBy]), [["t1", null]]);
+  assert.equal(calls.filter((c) => c.table === "inbox_extracts").length, 2);
 });
 
 test("뽑은 도구를 못 읽어도 오류를 던진다(도구 없음으로 보이지 않게, 불변 2)", async () => {

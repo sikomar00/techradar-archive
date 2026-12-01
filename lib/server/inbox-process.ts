@@ -63,7 +63,7 @@ async function save(db: SupabaseClient, ownerId: string, itemId: string, title: 
     p_item: itemId, p_owner: ownerId, p_title: title,
     p_extracts: extracts.map((e) => ({
       name: e.name, one_liner: e.oneLiner, clue: e.clue, type: e.type,
-      category_id: e.categoryId, category_by: e.categoryBy, tech_id: e.hit.techId, map_checked: e.hit.checked,
+      category_id: e.categoryId, category_by: e.categoryBy, tech_id: e.hit.techId, map_checked: e.hit.checked, map_by: e.hit.techId ? e.hit.by : null,
     })),
   });
   // 다른 탭이 먼저 정리했으면(P0002) 이미 끝난 카드라 오류가 아니다. 다른 저장 실패는 "실패"로 둬 줄 맨 앞을 막지 않게 한다(같은 카드를 계속 다시 부르지 않음)
@@ -77,7 +77,8 @@ export async function processNextInboxItem(deps: ProcessDeps, ownerId: string): 
   try { item = await nextPendingItem(db, ownerId); } catch { return { status: "error", message: "수집함을 읽지 못했어요. 잠시 뒤에 다시 열어 주세요." }; }
   if (!item?.url) return { status: "idle" };
   const url = item.url;
-  if (linkKindOf(url).kind === "instagram") return save(db, ownerId, item.id, null, []); // 인스타그램: 읽지 않고 출처로만(카드 화면이 이유를 보여 줌)
+  const link = linkKindOf(url);
+  if (link.kind === "instagram") return save(db, ownerId, item.id, null, []); // 인스타그램: 읽지 않고 출처로만(카드 화면이 이유를 보여 줌)
 
   let cats: Awaited<ReturnType<typeof readCategories>>;
   try { cats = await readCategories(db); } catch { return { status: "error", message: "분류 목록을 읽지 못했어요. 카드는 '정리 전'으로 두었어요." }; }
@@ -106,7 +107,8 @@ export async function processNextInboxItem(deps: ProcessDeps, ownerId: string): 
   if (asked.status === "failed") return failed(db, ownerId, item.id, AI_FAILED);
 
   // 지도 대조는 도구마다 따로라 한꺼번에(카드 하나의 함수 시간 안에)
-  const hits = await Promise.all(asked.value.map((e) => findOnMap(db, e.name, e.clue)));
+  const sourceRepo = link.kind === "github_repo" ? `https://github.com/${link.repo.owner}/${link.repo.repo}` : null;
+  const hits = await Promise.all(asked.value.map((e) => findOnMap(db, e.name, e.clue, sourceRepo)));
   const extracts: SavedExtract[] = asked.value.map((e, i) => ({ ...e, ...chooseCategory(e, cats.smalls), hit: hits[i] }));
   return save(db, ownerId, item.id, page.title, extracts);
 }
