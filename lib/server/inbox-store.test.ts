@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createHash } from "node:crypto";
-import { addCapture, addPastedLinks, attachInboxText, BODY_MAX, CAPTURE_BUCKET, deleteInboxItemForever, discardInboxItem, listInboxItems, nextPendingItem, readCapture, readCategoryOptions, restoreInboxItem } from "./inbox-store.ts";
+import { addCapture, addPastedLinks, addSharedLinks, setInboxNote, attachInboxText, BODY_MAX, CAPTURE_BUCKET, deleteInboxItemForever, discardInboxItem, listInboxItems, nextPendingItem, readCapture, readCategoryOptions, restoreInboxItem } from "./inbox-store.ts";
 
 type Answer = { data: unknown; error: { message: string; code?: string } | null };
 type Call = { table: string; op: string; rows?: unknown; options?: unknown; select?: string; filters: [string, unknown][]; order?: unknown; limit?: number; in?: [string, unknown]; is?: [string, unknown][]; not?: [string, string, unknown][] };
@@ -159,13 +159,15 @@ const SHA = createHash("sha256").update(BYTES).digest("hex");
 test("캡처 저장: 내용 해시로 주인 폴더에 비공개로 올리고, 같은 사진은 카드 한 장(불변 3)", async () => {
   const { db, calls } = fakeDb({ data: [{ id: "c1" }], error: null });
   const st = withStorage(db);
-  assert.deepEqual(await addCapture(db, OWNER, BYTES, { mimeType: "image/jpeg", ext: "jpg" }), { ok: true, added: true });
+  assert.deepEqual(await addCapture(db, OWNER, BYTES, { mimeType: "image/jpeg", ext: "jpg" }), { ok: true, added: true, itemId: "c1" });
   assert.deepEqual(st.uploads, [{ bucket: CAPTURE_BUCKET, path: `${OWNER}/${SHA}.jpg`, options: { contentType: "image/jpeg", upsert: true } }]);
   assert.deepEqual(calls[0].rows, [{ owner_id: OWNER, kind: "image", image_path: `${OWNER}/${SHA}.jpg`, image_sha256: SHA }]);
   assert.deepEqual(calls[0].options, { onConflict: "owner_id,image_sha256", ignoreDuplicates: true });
-  const again = fakeDb({ data: [], error: null });
+  // 같은 사진: 새 카드는 없고, 이미 있던 카드 id를 주인 · 해시로 찾아 돌려준다(공유 화면 메모용)
+  const again = fakeDb((_t, call) => ({ data: call.op === "upsert" ? [] : [{ id: "old" }], error: null }));
   withStorage(again.db);
-  assert.deepEqual(await addCapture(again.db, OWNER, BYTES, { mimeType: "image/jpeg", ext: "jpg" }), { ok: true, added: false });
+  assert.deepEqual(await addCapture(again.db, OWNER, BYTES, { mimeType: "image/jpeg", ext: "jpg" }), { ok: true, added: false, itemId: "old" });
+  assert.deepEqual(again.calls[1].filters, [["owner_id", OWNER], ["image_sha256", SHA], ["is_example", false]]);
 });
 
 test("캡처 파일을 못 올리면 카드를 만들지 않는다(파일 없는 카드 없음)", async () => {
@@ -255,4 +257,23 @@ test("[지도로 올리기] 분류 고르기: 큰 갈래마다 세부 갈래만,
   ], error: null });
   assert.deepEqual(await readCategoryOptions(db), [{ name: "개발 도구", options: [{ id: "s1", name: "MCP 서버" }, { id: "s2", name: "에이전트" }] }]);
   await assert.rejects(readCategoryOptions(fakeDb({ data: null, error: { message: "boom" } }).db), /분류 목록을 읽지 못함/);
+});
+
+test("공유로 받은 링크: 붙여 넣기와 같이 넣고, 새 카드 · 이미 있던 카드 id를 주인 것만 돌려준다", async () => {
+  const { db, calls } = fakeDb((_t, call) => ({ data: call.op === "upsert" ? [{ id: "n1" }] : [{ id: "n1" }, { id: "o1" }], error: null }));
+  const urls = ["https://a.example/1", "https://a.example/2"];
+  assert.deepEqual(await addSharedLinks(db, OWNER, urls), { ok: true, added: 1, already: 1, ids: ["n1", "o1"] });
+  assert.deepEqual(calls[1].filters, [["owner_id", OWNER], ["is_example", false]]);
+  assert.deepEqual(calls[1].in, ["url", urls]);
+  // id를 못 읽어도 카드는 들어갔다: 성공, 메모만 못 단다
+  const half = fakeDb((_t, call) => (call.op === "upsert" ? { data: [], error: null } : { data: null, error: { message: "boom" } }));
+  assert.deepEqual(await addSharedLinks(half.db, OWNER, urls), { ok: true, added: 0, already: 2, ids: [] });
+});
+
+test("메모: 주인 카드 · 예시 아님만 바꾸고 바꾼 수를, 못 쓰면 null", async () => {
+  const { db, calls } = fakeDb({ data: [{ id: "a" }, { id: "b" }], error: null });
+  assert.equal(await setInboxNote(db, OWNER, ["a", "b"], "나중에 써 보기"), 2);
+  assert.deepEqual([calls[0].op, calls[0].rows, calls[0].filters, calls[0].in], ["update", { note: "나중에 써 보기" }, [["owner_id", OWNER], ["is_example", false]], ["id", ["a", "b"]]]);
+  assert.equal(await setInboxNote(fakeDb({ data: null, error: { message: "x" } }).db, OWNER, ["a"], null), null);
+  assert.equal(await setInboxNote(fakeDb({ data: [], error: null }).db, OWNER, [], "x"), 0);
 });

@@ -1,12 +1,13 @@
 "use server";
 // 수집함 붙여 넣기 저장(PRD-F59, IA-28) · 카드 정리(PRD-F53 · F55 · F56) · 다시 시도(PRD-F58) · 실패 카드에 본문 글 붙이기(ADR 0047) · 캡처 올리기(PRD-F52, ADR 0048)
-// · 지도로 올리기 · 관심 표시(PRD-F57) · 버리기 · 되살리기 · 완전히 지우기(PRD-F58, ADR 0049). 주인만(PRD-F51): 화면이 버튼을 숨겨도 여기서 다시 막는다(불변 5).
+// · 지도로 올리기 · 관심 표시(PRD-F57) · 버리기 · 되살리기 · 완전히 지우기(PRD-F58, ADR 0049) · 폰 공유로 받기 · 메모(PRD-F50 · F54, ADR 0050). 주인만(PRD-F51): 화면이 버튼을 숨겨도 여기서 다시 막는다(불변 5).
 // inbox_items는 RLS로 사용자 토큰을 모두 막으므로, 주인 확인 뒤에만 서비스 키로 쓴다(PRD-NF9).
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { PREVIEW_NO_SAVE } from "@/lib/dev/login-preview";
 import { checkCapture } from "@/lib/domain/capture-image";
 import { readPastedLinks } from "@/lib/domain/inbox-paste";
+import { cleanNote, readSharedLinks } from "@/lib/domain/inbox-share";
 import { cleanForLog } from "@/lib/domain/redact";
 import { getCurrentUser, isLoginPreview } from "@/lib/server/current-user";
 import { createAiClient } from "@/lib/server/ai-provider";
@@ -14,7 +15,7 @@ import { processNextInboxItem } from "@/lib/server/inbox-process";
 import { defaultReadLinkDeps, readInboxLink } from "@/lib/server/inbox-read-link";
 import { recordActionOutcome } from "@/lib/server/action-record";
 import { defaultOfficialReadDeps, markInboxToolInterest, promoteInboxTool, type PromoteDeps, type PromoteOutcome } from "@/lib/server/inbox-promote";
-import { addCapture, addPastedLinks, attachInboxText, BODY_MAX, countPendingItems, deleteInboxItemForever, discardInboxItem, restoreInboxItem, retryInboxItem } from "@/lib/server/inbox-store";
+import { addCapture, addPastedLinks, addSharedLinks, attachInboxText, setInboxNote, BODY_MAX, countPendingItems, deleteInboxItemForever, discardInboxItem, restoreInboxItem, retryInboxItem } from "@/lib/server/inbox-store";
 import { markInterestIfUnmarked } from "@/lib/server/marks";
 import { isOwner, OWNER_ONLY } from "@/lib/server/owner";
 import { getServiceSupabase } from "@/lib/server/service-supabase";
@@ -94,7 +95,7 @@ export async function attachInboxTextAction(formData: FormData): Promise<void> {
 
 // 캡처 한 장 올리기. 화면(capture-upload.tsx)이 긴 변 1280px · 1MB 안으로 줄여 한 장씩 부른다(서버 동작 본문 한도 1MB).
 // 보낸 쪽의 파일 이름 · 형식은 믿지 않고 파일 앞부분으로 jpg · png · webp만 받는다(checkCapture). 같은 사진은 카드 한 장(불변 3).
-export type CaptureUploadResult = { ok: true; added: boolean } | { ok: false; error: string };
+export type CaptureUploadResult = { ok: true; added: boolean; itemId: string | null } | { ok: false; error: string };
 
 export async function uploadCaptureAction(formData: FormData): Promise<CaptureUploadResult> {
   const user = await getCurrentUser();
@@ -114,7 +115,62 @@ export async function uploadCaptureAction(formData: FormData): Promise<CaptureUp
     return { ok: false, error: "사진을 저장하지 못했어요. 잠시 뒤에 다시 올려 주세요." };
   }
   revalidatePath("/inbox");
-  return { ok: true, added: saved.added };
+  return { ok: true, added: saved.added, itemId: saved.itemId };
+}
+
+// ───────── 4단계(ADR 0050). 공유 화면(app/share/share-receiver.tsx)이 브라우저에 둔 공유를 하나씩 저장한다. 사진은 uploadCaptureAction을 그대로 쓴다.
+// noLinks = 받은 글에 링크가 없음(사진과 함께 온 설명 글이면 화면이 무시한다). ids = 새 카드 · 이미 있던 카드(메모를 달 곳)
+export type ShareLinksResult = { ok: true; added: number; already: number; ids: string[] } | { ok: false; noLinks: boolean; error: string };
+
+export async function receiveSharedLinksAction(shared: { title?: string; text?: string; url?: string }): Promise<ShareLinksResult> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, noLinks: false, error: "로그인이 필요해요." };
+  if (await isLoginPreview()) return { ok: false, noLinks: false, error: PREVIEW_NO_SAVE };
+  if (!isOwner(user.id)) return { ok: false, noLinks: false, error: OWNER_ONLY };
+  const db = getServiceSupabase();
+  if (!db) return { ok: false, noLinks: false, error: "서버의 Supabase 설정이 비어 있어요. 서비스 키를 확인해 주세요." };
+  const str = (v: unknown) => (typeof v === "string" ? v.slice(0, 5000) : "");
+  const links = readSharedLinks({ title: str(shared?.title), text: str(shared?.text), url: str(shared?.url) });
+  if (!links.ok) return links;
+  const saved = await addSharedLinks(db, user.id, links.urls);
+  if (!saved.ok) {
+    console.error("수집함 공유 링크 저장 실패", cleanForLog(saved.error));
+    return { ok: false, noLinks: false, error: "링크를 저장하지 못했어요. 받은 것은 이 브라우저에 두었으니 잠시 뒤 다시 열어 주세요." };
+  }
+  revalidatePath("/inbox");
+  return { ok: true, added: saved.added, already: saved.already, ids: saved.ids };
+}
+
+const UUID = /^[0-9a-f-]{36}$/i;
+
+/** 공유 화면의 메모: 이번 공유로 생긴(또는 이미 있던) 카드들에 같은 한 줄을 단다 */
+export async function saveShareNoteAction(itemIds: string[], note: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, error: "로그인이 필요해요." };
+  if (await isLoginPreview()) return { ok: false, error: PREVIEW_NO_SAVE };
+  if (!isOwner(user.id)) return { ok: false, error: OWNER_ONLY };
+  const db = getServiceSupabase();
+  if (!db) return { ok: false, error: "서버의 Supabase 설정이 비어 있어요." };
+  const ids = Array.isArray(itemIds) ? [...new Set(itemIds.filter((id) => typeof id === "string" && UUID.test(id)))].slice(0, 60) : [];
+  const cleaned = cleanNote(String(note ?? ""));
+  if (!cleaned.ok) return cleaned;
+  if (ids.length === 0) return { ok: false, error: "메모를 달 카드를 찾지 못했어요. 수집함에서 카드에 직접 달아 주세요." };
+  const changed = await setInboxNote(db, user.id, ids, cleaned.note);
+  if (changed === null || changed === 0) return { ok: false, error: "메모를 저장하지 못했어요. 수집함에서 카드에 직접 달아 주세요." };
+  revalidatePath("/inbox");
+  return { ok: true };
+}
+
+/** 카드에서 메모 달기 · 고치기 · 지우기(빈칸) */
+export async function updateInboxNoteAction(formData: FormData): Promise<void> {
+  const user = await getCurrentUser();
+  if (!user || (await isLoginPreview())) return;
+  if (!isOwner(user.id)) return;
+  const db = getServiceSupabase();
+  const id = String(formData.get("id") ?? "");
+  const cleaned = cleanNote(String(formData.get("note") ?? ""));
+  if (!db || !UUID.test(id) || !cleaned.ok) return;
+  if (await setInboxNote(db, user.id, [id], cleaned.note)) revalidatePath("/inbox");
 }
 
 // ───────── 5단계(ADR 0049). 지도로 올리기 · 관심 표시는 결과 문구를 돌려준다(화면 promote-tool.tsx). 기술 id는 화면이 아니라 DB에서 읽은 줄의 것을 쓴다.

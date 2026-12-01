@@ -12,11 +12,14 @@ test("탭 아이콘 SVG: 주석 안에 -- 가 없고, 하나의 svg 요소로 �
   assert.equal(svg.match(/<svg\b/g)?.length, 1);
 });
 
-test("탭 아이콘과 홈 화면 아이콘은 같은 색(관측소 테마)을 쓴다", () => {
+test("탭 아이콘과 홈 화면 · 설치 아이콘은 같은 색(관측소 테마)을 쓴다", () => {
   const apple = readFileSync("app/apple-icon.tsx", "utf8");
+  const radar = readFileSync("lib/domain/radar-icon.ts", "utf8");
   for (const color of ["#0b1020", "#3de0c8", "#7fd4ff"]) {
     assert.ok(svg.includes(color), `icon.svg에 ${color}`);
-    assert.ok(apple.includes(color), `apple-icon.tsx에 ${color}`);
+    assert.ok(radar.includes(color), `radar-icon.ts에 ${color}`);
   }
+  assert.match(apple, /RADAR_DATA_URL/);
+  assert.match(readFileSync("app/pwa-icon/[size]/route.tsx", "utf8"), /RADAR_DATA_URL/);
   assert.match(apple, /export const size = \{ width: 180, height: 180 \}/);
 });
