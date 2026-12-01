@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildInboxPrompt, INBOX, parseInboxResponse, type InboxCategory } from "./inbox-extract.ts";
+import { buildInboxCapturePrompt, buildInboxPrompt, INBOX, parseInboxCaptureResponse, parseInboxResponse, type InboxCategory } from "./inbox-extract.ts";
 
 const CATS: InboxCategory[] = [{ id: "c-db", label: "백엔드·데이터 › 데이터베이스" }, { id: "c-mem", label: "AI 작업 방식 › 메모리·컨텍스트" }];
 const SOURCE = "https://github.com/acme/pg-mcp\nRead-only Postgres MCP. npm i @acme/pg-mcp";
@@ -46,4 +46,23 @@ test("많아야 INBOX.tools개, 도구가 없으면 빈 목록도 성공, 모양
   assert.equal(parse("그냥 글").ok, false);
   assert.equal(parse('{"tools": "x"}').ok, false);
   assert.equal(parse("[]").ok, false);
+});
+
+test("캡처: 사진은 프롬프트에 붙이고 글에는 분류 목록만, 화면 글을 옮겨 적게 길게 받는다", () => {
+  const p = buildInboxCapturePrompt({ mimeType: "image/jpeg", base64: "AAEC" }, CATS);
+  assert.deepEqual(p.image, { mimeType: "image/jpeg", base64: "AAEC" });
+  assert.match(p.user, /백엔드·데이터 › 데이터베이스/);
+  assert.match(p.system, /screen_text/);
+  assert.ok((p.maxTokens ?? 0) > 2048);
+});
+
+test("캡처: 단서는 AI가 옮겨 적은 화면 글에 있는 것만, 화면 글이 없으면 단서를 모두 버린다", () => {
+  const tools = [{ name: "pg-mcp", one_liner: "Postgres를 읽는 MCP", clue: "github.com/acme/pg-mcp", type: "mcp", category: "백엔드·데이터 › 데이터베이스" }, { name: "Mem0", clue: "mem0.ai" }];
+  const withScreen = parseInboxCaptureResponse(JSON.stringify({ screen_text: "오늘의 MCP 추천\ngithub.com/acme/pg-mcp", tools }), { categories: CATS });
+  assert.ok(withScreen.ok);
+  if (!withScreen.ok) return;
+  assert.deepEqual(withScreen.extracts.map((e) => [e.name, e.clue, e.type, e.categoryId]), [["pg-mcp", "github.com/acme/pg-mcp", "mcp", "c-db"], ["Mem0", null, null, null]]);
+  const noScreen = parseInboxCaptureResponse(JSON.stringify({ tools }), { categories: CATS });
+  assert.ok(noScreen.ok && noScreen.extracts.every((e) => e.clue === null));
+  assert.equal(parseInboxCaptureResponse("사진을 볼 수 없어요", { categories: CATS }).ok, false);
 });

@@ -32,7 +32,7 @@ export function createGeminiClient(env: Env = process.env, fetchImpl: typeof fet
   const model = requested && MODEL_SHAPE.test(requested) ? requested : DEFAULT_MODEL;
   const scrub = (text: string) => maskSecrets(text.split(key).join("[가림]"));
   return {
-    async complete({ system, user, maxTokens, timeoutMs }) {
+    async complete({ system, user, maxTokens, timeoutMs, image }) {
       let raw: string;
       let res: Response;
       const maxOutputTokens = maxTokens && maxTokens > 0 ? Math.min(maxTokens, MAX_TOKENS_CEILING) : MAX_TOKENS;
@@ -43,7 +43,8 @@ export function createGeminiClient(env: Env = process.env, fetchImpl: typeof fet
           headers: { "x-goog-api-key": key, "content-type": "application/json" },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: system }] },
-            contents: [{ role: "user", parts: [{ text: user }] }],
+            // 사진은 글보다 앞에(Gemini 권장 순서). 사진 바이트는 오류 문구에 넣지 않는다
+            contents: [{ role: "user", parts: image ? [{ inlineData: { mimeType: image.mimeType, data: image.base64 } }, { text: user }] : [{ text: user }] }],
             generationConfig: { maxOutputTokens },
           }),
           signal: AbortSignal.timeout(timeoutMs ?? (maxTokens && maxTokens > MAX_TOKENS ? LONG_TIMEOUT_MS : TIMEOUT_MS)),

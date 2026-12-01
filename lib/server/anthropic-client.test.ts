@@ -135,3 +135,13 @@ test("연결이 끊기거나 시간이 초과되면 던진다. 오류가 키를 
     (e: Error) => /Claude를 부르지 못했어요/.test(e.message) && e.message.includes("연결 실패") && !e.message.includes(KEY),
   );
 });
+
+test("사진(수집함 캡처)은 글 앞의 image 블록(base64)으로 보낸다. 사진이 없으면 content는 글 그대로", async () => {
+  const { impl, calls } = fakeFetch(() => json(answer));
+  const c = createAnthropicClient({ ANTHROPIC_API_KEY: KEY }, impl)!;
+  await c.complete({ ...PROMPT, image: { mimeType: "image/png", base64: "AAEC" } });
+  await c.complete(PROMPT);
+  const content = (call: Call) => (bodyOf(call).messages as { content: unknown }[])[0].content;
+  assert.deepEqual(content(calls[0]), [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAEC" } }, { type: "text", text: "사용자 글" }]);
+  assert.equal(content(calls[1]), "사용자 글");
+});

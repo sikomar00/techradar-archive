@@ -43,7 +43,7 @@ export async function askWithSlot<T>(deps: SlotDeps, a: Ask<T>): Promise<SlotRes
       return { status: "failed", unread: true }; // 못 읽은 목록을 빈 목록으로 넘기지 않는다(불변 2)
     }
     // 상태 칸은 succeeded · failed뿐이라 "실패 · 응답 대기"로 넣고 끝나면 고친다. 끊기면 실패로 남아 한도에 센다(안전한 쪽). 못 넣으면 부르지 않는다
-    const hash = createHash("sha256").update(`${prompt.system}\n${prompt.user}`).digest("hex");
+    const hash = createHash("sha256").update(`${prompt.system}\n${prompt.user}\n${prompt.image?.base64 ?? ""}`).digest("hex");
     const ins = await db.from("ai_calls").insert({ purpose: a.purpose, user_id: a.userId, input_hash: hash, status: "failed", error: "응답 대기 중" }).select("id").single();
     if (ins.error || !ins.data) throw new Error(`ai_calls 자리를 잡지 못함: ${ins.error?.message ?? "빈 응답"}`);
     const slot = (ins.data as Row).id as string;

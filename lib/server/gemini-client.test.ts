@@ -118,3 +118,12 @@ test("어댑터 고르기: Gemini 키가 있으면 Gemini, 없으면 Claude, 둘
   assert.equal(g.calls[0].url, "https://api.anthropic.com/v1/messages");
   assert.equal(createAiClient({}), null);
 });
+
+test("사진(수집함 캡처)은 글 앞의 inlineData 조각으로 보낸다. 사진이 없으면 글 조각 하나", async () => {
+  const { impl, calls } = fakeFetch(() => json(answer));
+  await client(impl).complete({ ...PROMPT, image: { mimeType: "image/jpeg", base64: "AAEC" } });
+  await client(impl).complete(PROMPT);
+  const parts = (c: Call) => (bodyOf(c).contents as { parts: unknown[] }[])[0].parts;
+  assert.deepEqual(parts(calls[0]), [{ inlineData: { mimeType: "image/jpeg", data: "AAEC" } }, { text: "사용자 글" }]);
+  assert.deepEqual(parts(calls[1]), [{ text: "사용자 글" }]);
+});
