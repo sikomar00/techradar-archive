@@ -1,7 +1,7 @@
 -- 수집함 1단계 inbox_items 권한 · 제약 시험(202612011000, PRD-NF9 · 불변 3 · 5). usage_notes_p24.sql과 같은 방식: 끝에서 일부러 예외를 내 모두 되돌린다.
 -- 기대: 마지막 ROLLBACK_OK 줄이 파일 끝 주석과 같다. 막힘은 insufficient_privilege · check · unique 위반만 "막힘"으로 센다(다른 오류는 시험을 멈춰 눈에 띄게 한다).
 -- 실행: 마이그레이션 적용 전 예행연습(같은 트랜잭션에서 마이그레이션을 먼저 돌린 뒤) 또는 적용 뒤 운영 MCP execute_sql로 1번(사용자 승인 뒤).
--- 실행 기록: 처음 쓸 때는 실행해 보지 못했다(이 컴퓨터에 Postgres 없음).
+-- 실행 기록: 2026-12-01 운영(techradar) 적용 전 예행연습(사용자 승인): 마이그레이션 본문 + 이 시험 + 서비스 키 읽기 · 쓰기 권한 한 줄 → 17개 항목 모두 기대값, 되돌림 확인 뒤 적용.
 do $$
 declare
   owner uuid := gen_random_uuid(); other uuid := gen_random_uuid(); ad uuid := gen_random_uuid();
