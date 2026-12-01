@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- TechRadar 탭 아이콘: 관측소 테마(app/tokens.css의 paper · scan · ice 색)의 레이더. 작은 크기(16px)에서도 보이게 선을 굵게 -->
+  <rect width="64" height="64" rx="14" fill="#0b1020"/>
+  <circle cx="32" cy="32" r="23" fill="none" stroke="#3de0c8" stroke-width="3.5"/>
+  <circle cx="32" cy="32" r="13" fill="none" stroke="#3de0c8" stroke-width="3" opacity="0.55"/>
+  <path d="M32 32 L32 9 A23 23 0 0 1 52.5 21.5 Z" fill="#3de0c8" opacity="0.35"/>
+  <line x1="32" y1="32" x2="52.5" y2="21.5" stroke="#3de0c8" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="32" cy="32" r="3.5" fill="#3de0c8"/>
+  <circle cx="22" cy="42" r="4.5" fill="#7fd4ff"/>
+</svg>
