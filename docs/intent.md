@@ -6,6 +6,22 @@
 
 ---
 
+## I-inbox-1-paste · 2026-12-01 · 수집함 1단계: 주인 확인 + 수집함 표 · RLS + 링크 붙여 넣기 저장
+- 브랜치: `feat/inbox-1-paste`(portfolio-demo 1351780에서: Gemini 어댑터 · 체험 관리자 막기가 이 브랜치에만 있어서)
+- 출처: `docs/techradar-inbox-prd.md` 7절 1단계 — PRD-F51(주인만), PRD-F59(여러 줄 붙여 넣기, AI 없이 저장까지), PRD-NF9(비공개), IA-28(`/inbox`)
+
+| 칸 | 내용 |
+|---|---|
+| 문제 | DM · 릴스로 받은 기술 링크를 모아 둘 곳이 없다. 수집함은 주인 1명의 개인 자료라 방문자 · 체험 관리자에게 보이면 실패다 |
+| 기대 결과 | `OWNER_USER_ID` 계정만 `/inbox`에서 링크 여러 줄(최대 50줄)을 붙여 넣어 카드로 저장 · 목록으로 본다. 같은 링크는 한 번만(다시 넣어도 두 번 안 생김). 다른 계정은 화면 · 서버 둘 다 막힘, DB는 RLS로 `authenticated` · `anon` 모두 막고 예시 줄(`is_example`)만 읽기 |
+| 영향 범위 | 새 마이그레이션(`inbox_items`), `lib/server/owner.ts` · `lib/domain/inbox-paste.ts` · `lib/server/inbox-store.ts`, `app/inbox/`, 계정 메뉴에 "수집함"(주인만). 기존 표 · 화면은 안 바꿈. AI · 링크 읽기 · 캡처 · 공유 대상은 2~4단계 |
+| 제약 | 서버는 주인 확인 뒤에만 서비스 키로 읽고 쓴다(불변 5). 새 라이브러리 없음. 마이그레이션은 합치기 전에 운영에 먼저(사용자 승인 뒤). `OWNER_USER_ID`는 사용자가 `.env.local` · Vercel에 직접 넣는다 |
+| 열린 질문 | 운영 DB(포트폴리오 Supabase)에 언제 적용할지, 계정 메뉴의 "수집함"을 방문자에게도 보일지(지금은 주인만, 예시 수집함 6단계에서 다시 정함) |
+
+**결과:** 시험 1911 → 1935 모두 통과, 타입 검사 · 빌드 통과(`/inbox`는 동적). 로그아웃 상태 `/inbox` 로그인 안내(200) 확인. 확인하지 못한 것: 주인으로 로그인한 화면(로컬 `.env.local` 없음), SQL 권한 시험(Postgres 없음 · Docker 꺼짐), 운영 DB 적용(승인 전). 커밋 · 푸시 전.
+
+---
+
 ## I-blueprint-export-readability · 2026-11-25 · 청사진 "확정 · 내보내기" 창 가독성
 - 브랜치: `fix/blueprint-export-readability`(origin/main f12fdca에서)
 - 출처: 사용자 지시(11-25 "청사진 내보내기 화면 가독성이 너무 떨어짐")
