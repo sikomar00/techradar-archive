@@ -6,6 +6,7 @@ import { maskSecrets } from "@/lib/domain/redact";
 import { getServiceSupabase } from "@/lib/server/service-supabase";
 import { PREVIEW_NO_SAVE } from "@/lib/dev/login-preview";
 import { getCurrentUser, isLoginPreview } from "@/lib/server/current-user";
+import { PORTFOLIO_DEMO_BLOCKED, isPortfolioDemoAdmin } from "@/lib/server/portfolio-demo";
 import { getServerSupabase } from "@/lib/supabase/server";
 import { hideTemplate, saveTemplate, setTemplatePublic, type TemplateInput, type TemplateResult } from "@/lib/server/blueprint-templates";
 import { markTemplateNoteHelpful, reportTemplateNote, saveTemplateNote } from "@/lib/server/template-notes";
@@ -76,6 +77,7 @@ export async function hideTemplateAction(id: string, hidden: boolean): Promise<T
   if (typeof hidden !== "boolean") return { ok: false, message: "숨기기 · 되돌리기 중에서 골라 주세요." };
   const c = await templateDb();
   if ("message" in c) return { ok: false, message: c.message };
+  if (isPortfolioDemoAdmin(c.userId)) return { ok: false, message: PORTFOLIO_DEMO_BLOCKED }; // DB 함수도 막지만(admin_read_only) 알아듣는 말로
   return hideTemplate(c.db, id, hidden);
 }
 
