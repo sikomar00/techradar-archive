@@ -33,6 +33,8 @@ test("단서 → 지도 키: GitHub 저장소 주소 · npm 이름, 그 밖은 �
   assert.deepEqual(lookupOf("https://pg-mcp.dev"), { techKey: null, repoUrl: null });
   assert.deepEqual(lookupOf(null), { techKey: null, repoUrl: null });
   assert.deepEqual(lookupOf("이름 아님 공백"), { techKey: null, repoUrl: null });
+  assert.deepEqual(lookupOf("github.com/Acme/pg-mcp"), { techKey: "github:acme/pg-mcp", repoUrl: "https://github.com/Acme/pg-mcp" }); // 캡처에 보이는 모양
+  assert.deepEqual(lookupOf("www.github.com/acme/pg-mcp"), { techKey: "github:acme/pg-mcp", repoUrl: "https://github.com/acme/pg-mcp" });
 });
 
 test("ilike 특수 글자는 글자 그대로", () => {

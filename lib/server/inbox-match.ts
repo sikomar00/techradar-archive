@@ -15,7 +15,9 @@ const NPM_NAME = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i;
 /** 단서 → 지도 키 후보. GitHub 저장소 주소면 github:주인/저장소 · 저장소 주소, 패키지 이름 모양이면 npm:이름 */
 export function lookupOf(clue: string | null): Lookup {
   if (!clue) return { techKey: null, repoUrl: null };
-  const link = /^https?:\/\//i.test(clue) ? linkKindOf(clue) : null;
+  // 캡처 화면에는 주소가 https:// 없이 보이는 일이 많다(github.com/주인/저장소): 그 모양만 주소로 본다
+  const url = /^(www\.)?github\.com\//i.test(clue) ? `https://${clue}` : clue;
+  const link = /^https?:\/\//i.test(url) ? linkKindOf(url) : null;
   if (link?.kind === "github_repo") return { techKey: `github:${repoKey(link.repo)}`, repoUrl: `https://github.com/${link.repo.owner}/${link.repo.repo}` };
   if (!link && NPM_NAME.test(clue) && clue.length <= 214) return { techKey: npmKey(clue).key, repoUrl: null };
   return { techKey: null, repoUrl: null };

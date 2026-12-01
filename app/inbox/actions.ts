@@ -1,16 +1,17 @@
 "use server";
-// 수집함 붙여 넣기 저장(PRD-F59, IA-28) · 카드 정리(PRD-F53 · F55 · F56) · 다시 시도(PRD-F58) · 실패 카드에 본문 글 붙이기(ADR 0047). 주인만(PRD-F51): 화면이 버튼을 숨겨도 여기서 다시 막는다(불변 5).
+// 수집함 붙여 넣기 저장(PRD-F59, IA-28) · 카드 정리(PRD-F53 · F55 · F56) · 다시 시도(PRD-F58) · 실패 카드에 본문 글 붙이기(ADR 0047) · 캡처 올리기(PRD-F52, ADR 0048). 주인만(PRD-F51): 화면이 버튼을 숨겨도 여기서 다시 막는다(불변 5).
 // inbox_items는 RLS로 사용자 토큰을 모두 막으므로, 주인 확인 뒤에만 서비스 키로 쓴다(PRD-NF9).
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { PREVIEW_NO_SAVE } from "@/lib/dev/login-preview";
+import { checkCapture } from "@/lib/domain/capture-image";
 import { readPastedLinks } from "@/lib/domain/inbox-paste";
 import { cleanForLog } from "@/lib/domain/redact";
 import { getCurrentUser, isLoginPreview } from "@/lib/server/current-user";
 import { createAiClient } from "@/lib/server/ai-provider";
 import { processNextInboxItem } from "@/lib/server/inbox-process";
 import { defaultReadLinkDeps, readInboxLink } from "@/lib/server/inbox-read-link";
-import { addPastedLinks, attachInboxText, BODY_MAX, countPendingItems, retryInboxItem } from "@/lib/server/inbox-store";
+import { addCapture, addPastedLinks, attachInboxText, BODY_MAX, countPendingItems, retryInboxItem } from "@/lib/server/inbox-store";
 import { isOwner, OWNER_ONLY } from "@/lib/server/owner";
 import { getServiceSupabase } from "@/lib/server/service-supabase";
 
@@ -84,4 +85,29 @@ export async function attachInboxTextAction(formData: FormData): Promise<void> {
   const body = String(formData.get("body") ?? "").replace(/\r\n?/g, "\n").trim();
   if (!db || !/^[0-9a-f-]{36}$/i.test(id) || body.length === 0 || body.length > BODY_MAX) return;
   if (await attachInboxText(db, user.id, id, body)) revalidatePath("/inbox");
+}
+
+// 캡처 한 장 올리기. 화면(capture-upload.tsx)이 긴 변 1280px · 1MB 안으로 줄여 한 장씩 부른다(서버 동작 본문 한도 1MB).
+// 보낸 쪽의 파일 이름 · 형식은 믿지 않고 파일 앞부분으로 jpg · png · webp만 받는다(checkCapture). 같은 사진은 카드 한 장(불변 3).
+export type CaptureUploadResult = { ok: true; added: boolean } | { ok: false; error: string };
+
+export async function uploadCaptureAction(formData: FormData): Promise<CaptureUploadResult> {
+  const user = await getCurrentUser();
+  if (!user) return { ok: false, error: "로그인이 필요해요." };
+  if (await isLoginPreview()) return { ok: false, error: PREVIEW_NO_SAVE };
+  if (!isOwner(user.id)) return { ok: false, error: OWNER_ONLY };
+  const db = getServiceSupabase();
+  if (!db) return { ok: false, error: "서버의 Supabase 설정이 비어 있어요. 서비스 키를 확인해 주세요." };
+  const file = formData.get("capture");
+  if (!(file instanceof File)) return { ok: false, error: "사진 파일이 오지 않았어요." };
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const check = checkCapture(bytes);
+  if (!check.ok) return { ok: false, error: check.error };
+  const saved = await addCapture(db, user.id, bytes, check);
+  if (!saved.ok) {
+    console.error("수집함 캡처 저장 실패", cleanForLog(saved.error));
+    return { ok: false, error: "사진을 저장하지 못했어요. 잠시 뒤에 다시 올려 주세요." };
+  }
+  revalidatePath("/inbox");
+  return { ok: true, added: saved.added };
 }

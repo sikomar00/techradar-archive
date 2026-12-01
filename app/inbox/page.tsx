@@ -9,12 +9,14 @@ import { isOwner } from "@/lib/server/owner";
 import { getServiceSupabase } from "@/lib/server/service-supabase";
 import { LoginNeeded } from "../login/login-needed";
 import { attachInboxTextAction, retryInboxAction } from "./actions";
+import { CaptureUpload } from "./capture-upload";
 import { InboxProcessor } from "./inbox-processor";
 import { PasteForm } from "./paste-form";
 import "./inbox.css";
 
 // 수집함(IA-28, PRD-F51 · F59). 1단계: 주인만 링크를 붙여 넣어 카드로 모은다. 2단계: 화면을 열면 "정리 전" 카드를 AI가 하나씩 정리한다
-// (도구 이름 · 한 줄 설명 · 분류 제안 · 지도 대조, PRD-F53 · F55 · F56). 못 읽은 링크는 카드에 본문 글을 붙여 넣어 정리(ADR 0047). 캡처 · 공유 받기 · 지도로 올리기는 다음 단계.
+// (도구 이름 · 한 줄 설명 · 분류 제안 · 지도 대조, PRD-F53 · F55 · F56). 못 읽은 링크는 카드에 본문 글을 붙여 넣어 정리(ADR 0047).
+// 3단계: 캡처 사진을 올리면 비공개 저장소에 두고 같은 방식으로 정리(PRD-F52, ADR 0048). 공유 받기 · 지도로 올리기는 다음 단계.
 // 주인이 아니면 DB를 부르기 전에 끝낸다(PRD-NF9, 불변 5). 예시 수집함(PRD-F60)은 6단계.
 export const maxDuration = 120; // 카드 하나 정리 = 링크 읽기 10초 + AI 30초 안팎 + 지도 대조 · 저장(PRD-NF10). AI가 느린 날을 위해 넉넉히
 export const dynamic = "force-dynamic"; // 개인 자료 화면이라 빌드 때 미리 그리거나 캐시하지 않는다(Supabase 설정 없이 빌드하면 정적으로 잡힘)
@@ -46,12 +48,13 @@ export default async function InboxPage() {
       <h1>수집함</h1>
       <p className="muted">DM · 릴스로 받은 기술 링크를 모아 두는 곳이에요. 나에게만 보여요.</p>
       <PasteForm maxLines={PASTE_MAX_LINES} />
-      <h2>모은 링크</h2>
-      {items ? <InboxProcessor pending={items.filter((i) => i.status === "pending" && i.kind === "link").length} /> : null}
+      <CaptureUpload />
+      <h2>모은 자료</h2>
+      {items ? <InboxProcessor pending={items.filter((i) => i.status === "pending").length} /> : null}
       {items === null ? (
         <div className="notice notice-error" role="alert"><strong>수집함을 불러오지 못했어요.</strong> 잠시 뒤에 다시 열어 주세요.</div>
       ) : items.length === 0 ? (
-        <div className="notice notice-empty">아직 모은 링크가 없어요. 위 칸에 링크를 붙여 넣어 보세요.</div>
+        <div className="notice notice-empty">아직 모은 자료가 없어요. 위 칸에 링크를 붙여 넣거나 캡처 사진을 올려 보세요.</div>
       ) : (
         <ul className="inbox-list">{items.map((item) => <InboxCard key={item.id} item={item} />)}</ul>
       )}
@@ -70,10 +73,19 @@ function InboxCard({ item }: { item: InboxItem }) {
         <span className={`badge ${status.badge}`}>{status.text}</span>
       </div>
       {item.url ? <a href={item.url} target="_blank" rel="noopener noreferrer" className="inbox-card-url">{item.url}</a> : null}
+      {item.kind === "image" ? (
+        // 비공개 저장소의 10분짜리 서명 주소(ADR 0048). 주소가 지나면 화면을 다시 열면 새로 만든다
+        item.imageUrl ? (
+          <a href={item.imageUrl} target="_blank" rel="noopener noreferrer" className="inbox-capture-thumb">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={item.imageUrl} alt="올린 캡처" loading="lazy" />
+          </a>
+        ) : <p className="muted">사진을 불러오지 못했어요. 화면을 다시 열어 주세요.</p>
+      ) : null}
       {item.tools.length > 0 ? (
         <ul className="inbox-tools" aria-label="뽑은 도구">{item.tools.map((t, i) => <ToolLine key={i} tool={t} />)}</ul>
       ) : item.status === "review" ? (
-        <p className="muted">{instagram ? INSTAGRAM_REASON : "이 링크에서 도구를 찾지 못했어요."}</p>
+        <p className="muted">{instagram ? INSTAGRAM_REASON : item.kind === "image" ? "이 캡처에서 도구를 찾지 못했어요." : "이 링크에서 도구를 찾지 못했어요."}</p>
       ) : null}
       {item.note ? <p>{item.note}</p> : null}
       {item.status === "failed" ? (

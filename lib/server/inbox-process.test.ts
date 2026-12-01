@@ -8,7 +8,7 @@ import type { LinkRead } from "./inbox-read-link.ts";
 import { LinkReadError } from "./safe-fetch.ts";
 
 type Call = { table: string; op: string; filters: [string, string, unknown][]; payload?: unknown };
-type World = { pending?: { id: string; url: string; body?: string | null }[]; aiCallsToday?: number; techByName?: Record<string, string>; rpcError?: { code?: string; message: string } | null };
+type World = { pending?: { id: string; url?: string | null; body?: string | null; kind?: "link" | "image"; image_path?: string | null }[]; files?: Record<string, Uint8Array>; aiCallsToday?: number; techByName?: Record<string, string>; rpcError?: { code?: string; message: string } | null };
 
 const OWNER = "owner-1";
 const CATEGORIES = [
@@ -22,6 +22,7 @@ const CATEGORIES = [
 function fakeDb(w: World) {
   const calls: Call[] = [];
   const rpcs: { name: string; args: Record<string, unknown> }[] = [];
+  const downloads: string[] = [];
   const answer = (c: Call): { data: unknown; error: unknown } => {
     if (c.table === "inbox_items" && c.op === "select") return { data: w.pending ?? [], error: null };
     if (c.table === "inbox_items" && c.op === "update") return { data: [{ id: "x" }], error: null };
@@ -53,8 +54,17 @@ function fakeDb(w: World) {
       return b;
     },
     rpc: async (name: string, args: Record<string, unknown>) => (rpcs.push({ name, args }), { data: 1, error: w.rpcError ?? null }),
+    storage: {
+      from: (bucket: string) => ({
+        download: async (path: string) => {
+          downloads.push(`${bucket}/${path}`);
+          const bytes = w.files?.[path];
+          return bytes ? { data: new Blob([bytes as Uint8Array<ArrayBuffer>]), error: null } : { data: null, error: { message: "Object not found" } };
+        },
+      }),
+    },
   } as unknown as SupabaseClient;
-  return { db, calls, rpcs };
+  return { db, calls, rpcs, downloads };
 }
 
 function fakeAi(reply: string) {
@@ -71,7 +81,7 @@ test("정리할 카드가 없으면 아무것도 부르지 않고 idle", async (
   const { db, calls } = fakeDb({});
   assert.deepEqual(await processNextInboxItem(deps(db, null, async () => { throw new Error("읽으면 안 됨"); }), OWNER), { status: "idle" });
   assert.deepEqual(calls.map((c) => `${c.table} ${c.op}`), ["inbox_items select"]);
-  assert.deepEqual(calls[0].filters, [["eq", "owner_id", OWNER], ["eq", "is_example", false], ["eq", "status", "pending"], ["eq", "kind", "link"]]);
+  assert.deepEqual(calls[0].filters, [["eq", "owner_id", OWNER], ["eq", "is_example", false], ["eq", "status", "pending"]]); // 링크 · 캡처 모두(3단계)
 });
 
 test("링크를 읽어 AI로 뽑고, 규칙 분류 · 지도 대조를 붙여 한 번에 저장한다", async () => {
@@ -173,4 +183,46 @@ test("본문이 공백뿐이면 없는 것으로 보고 링크를 읽는다", as
   let read = 0;
   await processNextInboxItem(deps(db, fakeAi('{"tools":[]}').ai, async () => (read++, PAGE)), OWNER);
   assert.equal(read, 1);
+});
+
+// ───────── 3단계: 캡처(ADR 0048)
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+const SHOT = { id: "cap-1", kind: "image" as const, url: null, image_path: `${OWNER}/abc.jpg` };
+const SHOT_REPLY = JSON.stringify({ screen_text: "오늘 써 본 것: mem0ai/mem0 (메모리 SDK)", tools: [
+  { name: "Mem0", one_liner: "에이전트 기억 SDK", clue: "mem0ai/mem0", type: "sdk", category: "AI 작업 방식 › 메모리·컨텍스트" },
+  { name: "없는도구", one_liner: "화면에 없는 이름", clue: "nothere/x", type: "sdk", category: null },
+] });
+
+test("캡처: 비공개 저장소에서 사진을 읽어 AI에 이미지로 넘기고, 화면 글에 있는 단서만 남겨 저장한다(링크는 읽지 않음)", async () => {
+  const { db, rpcs, downloads } = fakeDb({ pending: [SHOT], files: { [SHOT.image_path]: JPEG }, techByName: { Mem0: "tech-mem0" } });
+  const images: unknown[] = [];
+  const ai: AiClient = { complete: async (p) => (images.push(p.image), { text: SHOT_REPLY, tokensIn: 10, tokensOut: 5 }) };
+  const r = await processNextInboxItem(deps(db, ai, async () => { throw new Error("링크를 읽으면 안 됨"); }), OWNER);
+  assert.equal(r.status, "done");
+  assert.deepEqual(downloads, [`inbox-captures/${SHOT.image_path}`]);
+  assert.deepEqual(images, [{ mimeType: "image/jpeg", base64: Buffer.from(JPEG).toString("base64") }]);
+  const args = rpcs[0].args as { p_title: unknown; p_extracts: { name: string; clue: string | null; tech_id: string | null }[] };
+  assert.equal(args.p_title, null);
+  assert.deepEqual(args.p_extracts.map((e) => [e.name, e.clue]), [["Mem0", "mem0ai/mem0"], ["없는도구", null]]); // 화면에 없는 단서는 지운다
+  assert.equal(args.p_extracts[0].tech_id, "tech-mem0");
+});
+
+test("캡처 파일을 못 읽으면 AI를 부르지 않고 이유와 함께 실패(불변 2)", async () => {
+  const { db, calls, rpcs } = fakeDb({ pending: [SHOT], files: {} });
+  const { ai, prompts } = fakeAi("{}");
+  const r = await processNextInboxItem(deps(db, ai, async () => PAGE), OWNER);
+  assert.equal(r.status, "failed");
+  assert.equal(prompts.length + rpcs.length, 0);
+  const fail = calls.find((c) => c.table === "inbox_items" && c.op === "update");
+  assert.match((fail?.payload as { fail_reason: string }).fail_reason, /캡처 파일을 읽지 못했어요/);
+});
+
+test("캡처가 사진 파일이 아니거나 남의 폴더 경로면 AI를 부르지 않고 실패", async () => {
+  const notImage = fakeDb({ pending: [SHOT], files: { [SHOT.image_path]: new TextEncoder().encode("<html>") } });
+  const a = fakeAi("{}");
+  assert.equal((await processNextInboxItem(deps(notImage.db, a.ai, async () => PAGE), OWNER)).status, "failed");
+  const other = fakeDb({ pending: [{ ...SHOT, image_path: "someone-else/abc.jpg" }], files: { "someone-else/abc.jpg": JPEG } });
+  assert.equal((await processNextInboxItem(deps(other.db, a.ai, async () => PAGE), OWNER)).status, "failed");
+  assert.equal(other.downloads.length, 0); // 경로 확인이 다운로드보다 먼저
+  assert.equal(a.prompts.length, 0);
 });

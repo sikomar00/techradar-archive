@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { addPastedLinks, attachInboxText, BODY_MAX, listInboxItems, nextPendingItem } from "./inbox-store.ts";
+import { createHash } from "node:crypto";
+import { addCapture, addPastedLinks, attachInboxText, BODY_MAX, CAPTURE_BUCKET, listInboxItems, nextPendingItem, readCapture } from "./inbox-store.ts";
 
 type Answer = { data: unknown; error: { message: string; code?: string } | null };
 type Call = { table: string; op: string; rows?: unknown; options?: unknown; select?: string; filters: [string, unknown][]; order?: unknown; limit?: number; in?: [string, unknown] };
@@ -62,7 +63,7 @@ test("목록은 주인 것 중 예시가 아닌 줄만, 최근 것부터 읽는�
   const row = { id: "i1", created_at: "2026-12-01T01:00:00Z", kind: "link", url: "https://a.example/1", title: null, status: "pending", note: null, fail_reason: null };
   const { db, calls } = fakeDb((t) => ({ data: t === "inbox_items" ? [row] : [], error: null }));
   const items = await listInboxItems(db, OWNER);
-  assert.deepEqual(items, [{ id: "i1", createdAt: "2026-12-01T01:00:00Z", kind: "link", url: "https://a.example/1", title: null, status: "pending", note: null, failReason: null, tools: [] }]);
+  assert.deepEqual(items, [{ id: "i1", createdAt: "2026-12-01T01:00:00Z", kind: "link", url: "https://a.example/1", title: null, status: "pending", note: null, failReason: null, tools: [], imageUrl: null }]);
   assert.deepEqual(calls[0].filters, [["owner_id", OWNER], ["is_example", false]]);
   assert.deepEqual(calls[0].order, ["created_at", { ascending: false }]);
   assert.ok(calls[0].limit && calls[0].limit > 0);
@@ -126,10 +127,70 @@ test("본문 붙이기: 내 링크 카드 중 '실패'만 글과 함께 '정리 
 });
 
 test("정리할 카드는 붙여 넣은 본문과 함께 읽고, body 칸이 없는 DB면 그 칸 없이 다시 읽는다", async () => {
-  const withBody = fakeDb({ data: [{ id: "i1", url: "https://notion.site/x", body: "글" }], error: null });
-  assert.deepEqual(await nextPendingItem(withBody.db, OWNER), { id: "i1", url: "https://notion.site/x", body: "글" });
-  assert.equal(withBody.calls[0].select, "id, url, body");
-  const old = fakeDb((_t, call) => call.select?.includes("body") ? { data: null, error: { message: "column inbox_items.body does not exist", code: "42703" } } : { data: [{ id: "i1", url: "u" }], error: null });
-  assert.deepEqual(await nextPendingItem(old.db, OWNER), { id: "i1", url: "u", body: null });
+  const withBody = fakeDb({ data: [{ id: "i1", kind: "link", url: "https://notion.site/x", image_path: null, body: "글" }], error: null });
+  assert.deepEqual(await nextPendingItem(withBody.db, OWNER), { id: "i1", kind: "link", url: "https://notion.site/x", imagePath: null, body: "글" });
+  assert.equal(withBody.calls[0].select, "id, kind, url, image_path, body");
+  const old = fakeDb((_t, call) => call.select?.includes("body") ? { data: null, error: { message: "column inbox_items.body does not exist", code: "42703" } } : { data: [{ id: "i1", kind: "link", url: "u", image_path: null }], error: null });
+  assert.deepEqual(await nextPendingItem(old.db, OWNER), { id: "i1", kind: "link", url: "u", imagePath: null, body: null });
   assert.equal(old.calls.length, 2);
+});
+
+// ───────── 3단계: 캡처(ADR 0048)
+type Storage = { uploads: { bucket: string; path: string; options: unknown }[]; signed: string[][]; downloads: string[] };
+function withStorage(db: SupabaseClient, opts: { uploadError?: string; signedError?: string } = {}) {
+  const st: Storage = { uploads: [], signed: [], downloads: [] };
+  (db as unknown as { storage: unknown }).storage = {
+    from: (bucket: string) => ({
+      upload: async (path: string, _b: unknown, options: unknown) => (st.uploads.push({ bucket, path, options }), { data: opts.uploadError ? null : { path }, error: opts.uploadError ? { message: opts.uploadError } : null }),
+      download: async (path: string) => (st.downloads.push(path), { data: new Blob([new Uint8Array([1, 2])]), error: null }),
+      createSignedUrls: async (paths: string[]) => (st.signed.push(paths), opts.signedError
+        ? { data: null, error: { message: opts.signedError } }
+        : { data: paths.map((p) => ({ path: p, signedUrl: `https://signed/${p}`, error: null })), error: null }),
+    }),
+  };
+  return st;
+}
+const BYTES = new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]);
+const SHA = createHash("sha256").update(BYTES).digest("hex");
+
+test("캡처 저장: 내용 해시로 주인 폴더에 비공개로 올리고, 같은 사진은 카드 한 장(불변 3)", async () => {
+  const { db, calls } = fakeDb({ data: [{ id: "c1" }], error: null });
+  const st = withStorage(db);
+  assert.deepEqual(await addCapture(db, OWNER, BYTES, { mimeType: "image/jpeg", ext: "jpg" }), { ok: true, added: true });
+  assert.deepEqual(st.uploads, [{ bucket: CAPTURE_BUCKET, path: `${OWNER}/${SHA}.jpg`, options: { contentType: "image/jpeg", upsert: true } }]);
+  assert.deepEqual(calls[0].rows, [{ owner_id: OWNER, kind: "image", image_path: `${OWNER}/${SHA}.jpg`, image_sha256: SHA }]);
+  assert.deepEqual(calls[0].options, { onConflict: "owner_id,image_sha256", ignoreDuplicates: true });
+  const again = fakeDb({ data: [], error: null });
+  withStorage(again.db);
+  assert.deepEqual(await addCapture(again.db, OWNER, BYTES, { mimeType: "image/jpeg", ext: "jpg" }), { ok: true, added: false });
+});
+
+test("캡처 파일을 못 올리면 카드를 만들지 않는다(파일 없는 카드 없음)", async () => {
+  const { db, calls } = fakeDb({ data: [{ id: "c1" }], error: null });
+  withStorage(db, { uploadError: "Bucket not found" });
+  const r = await addCapture(db, OWNER, BYTES, { mimeType: "image/jpeg", ext: "jpg" });
+  assert.equal(r.ok, false);
+  assert.equal(calls.length, 0);
+});
+
+test("캡처 읽기는 주인 폴더 경로만", async () => {
+  const { db } = fakeDb({ data: [], error: null });
+  const st = withStorage(db);
+  assert.deepEqual(await readCapture(db, OWNER, `${OWNER}/a.jpg`), new Uint8Array([1, 2]));
+  await assert.rejects(readCapture(db, OWNER, "other/a.jpg"));
+  await assert.rejects(readCapture(db, OWNER, `${OWNER}x/a.jpg`));
+  assert.deepEqual(st.downloads, [`${OWNER}/a.jpg`]);
+});
+
+test("목록: 캡처 카드는 10분짜리 서명 주소로 보이고, 주소를 못 만들면 null(목록은 그대로)", async () => {
+  const row = { id: "c1", created_at: "2026-12-01T01:00:00Z", kind: "image", url: null, title: null, status: "pending", note: null, fail_reason: null, image_path: `${OWNER}/a.jpg` };
+  const ok = fakeDb((t) => ({ data: t === "inbox_items" ? [row] : [], error: null }));
+  const st = withStorage(ok.db);
+  assert.equal((await listInboxItems(ok.db, OWNER))[0].imageUrl, `https://signed/${OWNER}/a.jpg`);
+  assert.deepEqual(st.signed, [[`${OWNER}/a.jpg`]]);
+  const bad = fakeDb((t) => ({ data: t === "inbox_items" ? [row] : [], error: null }));
+  withStorage(bad.db, { signedError: "boom" });
+  const items = await listInboxItems(bad.db, OWNER);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].imageUrl, null);
 });

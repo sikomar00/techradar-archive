@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 // 수집함 읽기 · 쓰기(PRD-F59 · PRD-NF9). inbox_items는 RLS로 사용자 토큰을 모두 막으므로
 // 부르는 쪽이 주인 확인(lib/server/owner.ts isOwner)을 한 뒤 서비스 키 클라이언트를 넘긴다.
 // 주인 id로 한 번 더 거른다: 서비스 키는 RLS를 건너뛰므로 여기가 마지막 거름망이다.
+// 캡처 파일(3단계, ADR 0048)은 비공개 저장소 inbox-captures에 "주인 id/sha256.확장자"로 두고, 이 파일만 그 저장소를 부른다.
 
 export type InboxStatus = "pending" | "review" | "promoted" | "discarded" | "failed";
 /** 카드에서 뽑은 도구 하나(2단계). category = "큰 갈래 › 세부 갈래", elsewhere = 같은 이름이 다른 카드에도 있음(PRD-F56).
@@ -21,6 +23,8 @@ export type InboxItem = {
   note: string | null;
   failReason: string | null;
   tools: InboxTool[];
+  /** 캡처 카드의 사진을 잠깐(10분) 여는 서명 주소. 못 만들면 null(화면이 "사진을 불러오지 못함") */
+  imageUrl: string | null;
 };
 export type AddLinksResult = { ok: true; added: number; already: number } | { ok: false; error: string };
 
@@ -44,7 +48,7 @@ export async function addPastedLinks(db: SupabaseClient, ownerId: string, urls: 
 export async function listInboxItems(db: SupabaseClient, ownerId: string): Promise<InboxItem[]> {
   const { data, error } = await db
     .from("inbox_items")
-    .select("id, created_at, kind, url, title, status, note, fail_reason")
+    .select("id, created_at, kind, url, title, status, note, fail_reason, image_path")
     .eq("owner_id", ownerId)
     .eq("is_example", false)
     .order("created_at", { ascending: false })
@@ -53,6 +57,7 @@ export async function listInboxItems(db: SupabaseClient, ownerId: string): Promi
   const rows = data ?? [];
   if (rows.length === 0) return [];
   const tools = await readTools(db, rows.map((r) => r.id));
+  const images = await signedCaptureUrls(db, rows.map((r) => r.image_path).filter((p): p is string => typeof p === "string"));
   return rows.map((row) => ({
     id: row.id,
     createdAt: row.created_at,
@@ -63,6 +68,7 @@ export async function listInboxItems(db: SupabaseClient, ownerId: string): Promi
     note: row.note,
     failReason: row.fail_reason,
     tools: tools.get(row.id) ?? [],
+    imageUrl: row.image_path ? images.get(row.image_path) ?? null : null,
   }));
 }
 
@@ -109,19 +115,19 @@ async function categoryLabels(db: SupabaseClient): Promise<Map<string, string>> 
 
 // ───────── 2단계: 카드 정리(lib/server/inbox-process.ts)가 쓰는 읽기 · 쓰기. 모두 주인 id · 예시 아님으로 거른다
 
-export type PendingItem = { id: string; url: string | null; body: string | null };
+export type PendingItem = { id: string; kind: "link" | "image"; url: string | null; imagePath: string | null; body: string | null };
 
-/** 가장 오래된 "정리 전" 링크 카드(붙여 넣은 본문이 있으면 함께). 못 읽으면 던진다 */
+/** 가장 오래된 "정리 전" 카드(링크 · 캡처, 붙여 넣은 본문이 있으면 함께). 못 읽으면 던진다 */
 export async function nextPendingItem(db: SupabaseClient, ownerId: string): Promise<PendingItem | null> {
   const read = (columns: string) => db.from("inbox_items").select(columns)
-    .eq("owner_id", ownerId).eq("is_example", false).eq("status", "pending").eq("kind", "link")
+    .eq("owner_id", ownerId).eq("is_example", false).eq("status", "pending")
     .order("created_at", { ascending: true }).limit(1);
-  let res = await read("id, url, body");
+  let res = await read("id, kind, url, image_path, body");
   // body 칸이 아직 없는 DB(마이그레이션 202612011500 전)면 그 칸 없이: 붙여 넣은 글이 있을 수 없다(#135 방식)
-  if (res.error?.code === "42703") res = await read("id, url");
+  if (res.error?.code === "42703") res = await read("id, kind, url, image_path");
   if (res.error) throw new Error(`정리할 카드를 읽지 못함: ${res.error.message}`);
-  const row = res.data?.[0] as unknown as { id: string; url: string | null; body?: string | null } | undefined;
-  return row ? { id: row.id, url: row.url, body: row.body ?? null } : null;
+  const row = res.data?.[0] as unknown as { id: string; kind: "link" | "image"; url: string | null; image_path: string | null; body?: string | null } | undefined;
+  return row ? { id: row.id, kind: row.kind, url: row.url, imagePath: row.image_path, body: row.body ?? null } : null;
 }
 
 export const BODY_MAX = 20_000;
@@ -148,9 +154,48 @@ export async function retryInboxItem(db: SupabaseClient, ownerId: string, itemId
   return !error && (data?.length ?? 0) === 1;
 }
 
-/** 남은 "정리 전" 링크 카드 수. 못 세면 null */
+/** 남은 "정리 전" 카드 수(링크 · 캡처). 못 세면 null */
 export async function countPendingItems(db: SupabaseClient, ownerId: string): Promise<number | null> {
   const { count, error } = await db.from("inbox_items").select("id", { count: "exact", head: true })
-    .eq("owner_id", ownerId).eq("is_example", false).eq("status", "pending").eq("kind", "link");
+    .eq("owner_id", ownerId).eq("is_example", false).eq("status", "pending");
   return error ? null : count ?? 0;
+}
+
+// ───────── 3단계: 캡처(ADR 0048). 비공개 저장소는 서비스 키로만 열린다(사용자 토큰 정책 없음)
+
+export const CAPTURE_BUCKET = "inbox-captures";
+const SIGNED_SECONDS = 600;
+
+export type AddCaptureResult = { ok: true; added: boolean } | { ok: false; error: string };
+
+/** 캡처 한 장 저장: 파일을 먼저 올리고(같은 내용이면 같은 이름이라 덮어써도 같다) 카드를 만든다. 같은 사진은 카드 한 장(불변 3).
+ *  순서가 반대면 파일 없는 카드가 생길 수 있다. 카드가 실패하면 파일만 남는데, 다음에 같은 사진을 올리면 그 파일을 다시 쓴다 */
+export async function addCapture(db: SupabaseClient, ownerId: string, bytes: Uint8Array, image: { mimeType: string; ext: string }): Promise<AddCaptureResult> {
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  const path = `${ownerId}/${sha}.${image.ext}`;
+  const up = await db.storage.from(CAPTURE_BUCKET).upload(path, bytes, { contentType: image.mimeType, upsert: true });
+  if (up.error) return { ok: false, error: `캡처 파일을 올리지 못함: ${up.error.message}` };
+  const { data, error } = await db.from("inbox_items")
+    .upsert([{ owner_id: ownerId, kind: "image", image_path: path, image_sha256: sha }], { onConflict: "owner_id,image_sha256", ignoreDuplicates: true })
+    .select("id");
+  if (error) return { ok: false, error: `캡처 카드를 만들지 못함: ${error.message}` };
+  return { ok: true, added: (data?.length ?? 0) > 0 };
+}
+
+/** 정리할 캡처 파일을 읽는다. 경로가 주인 폴더가 아니면 읽지 않는다(서비스 키라 마지막 거름망). 못 읽으면 던진다 */
+export async function readCapture(db: SupabaseClient, ownerId: string, path: string): Promise<Uint8Array> {
+  if (!path.startsWith(`${ownerId}/`)) throw new Error("주인 폴더가 아닌 캡처");
+  const { data, error } = await db.storage.from(CAPTURE_BUCKET).download(path);
+  if (error || !data) throw new Error(`캡처 파일을 읽지 못함: ${error?.message ?? "빈 응답"}`);
+  return new Uint8Array(await data.arrayBuffer());
+}
+
+/** 화면에 보일 서명 주소(10분). 못 만든 것은 빠진다(화면이 "사진을 불러오지 못함") */
+async function signedCaptureUrls(db: SupabaseClient, paths: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (paths.length === 0) return out;
+  const { data, error } = await db.storage.from(CAPTURE_BUCKET).createSignedUrls(paths, SIGNED_SECONDS);
+  if (error) { console.error("캡처 서명 주소를 만들지 못함", error.message); return out; }
+  for (const d of data ?? []) if (d.path && d.signedUrl && !d.error) out.set(d.path, d.signedUrl);
+  return out;
 }

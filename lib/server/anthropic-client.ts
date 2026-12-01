@@ -34,7 +34,7 @@ export function createAnthropicClient(env: Env = process.env, fetchImpl: typeof 
   const model = requested && MODEL_SHAPE.test(requested) ? requested : DEFAULT_MODEL;
   const scrub = (text: string) => maskSecrets(text.split(key).join("[가림]"));
   return {
-    async complete({ system, user, maxTokens, timeoutMs }) {
+    async complete({ system, user, maxTokens, timeoutMs, image }) {
       let raw: string;
       let res: Response;
       try {
@@ -42,7 +42,7 @@ export function createAnthropicClient(env: Env = process.env, fetchImpl: typeof 
           method: "POST",
           cache: "no-store",
           headers: { "x-api-key": key, "anthropic-version": API_VERSION, "content-type": "application/json" },
-          body: JSON.stringify({ model, max_tokens: maxTokens && maxTokens > 0 ? Math.min(maxTokens, MAX_TOKENS_CEILING) : MAX_TOKENS, system, messages: [{ role: "user", content: user }] }),
+          body: JSON.stringify({ model, max_tokens: maxTokens && maxTokens > 0 ? Math.min(maxTokens, MAX_TOKENS_CEILING) : MAX_TOKENS, system, messages: [{ role: "user", content: image ? [{ type: "image", source: { type: "base64", media_type: image.mimeType, data: image.base64 } }, { type: "text", text: user }] : user }] }),
           signal: AbortSignal.timeout(timeoutMs ?? (maxTokens && maxTokens > MAX_TOKENS ? LONG_TIMEOUT_MS : TIMEOUT_MS)),
         });
         raw = await res.text(); // 시간 제한은 본문 읽기에도 걸린다: 읽다가 끊겨도 "부르지 못함"으로 던진다(빈 설명으로 숨기지 않음)
