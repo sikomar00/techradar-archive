@@ -2,6 +2,8 @@
 // 본문 머리 = 묶음 이름 · 제목 · 설명 · "이 화면이 증명하는 것". 막힘 · 읽기 실패 안내는 그대로. 판단 버튼은 어느 탭에도 없다(불변 1, PRD-F27).
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { getCurrentUser } from "@/lib/server/current-user";
+import { PORTFOLIO_DEMO_READ_NOTE, isPortfolioDemoAdmin } from "@/lib/server/portfolio-demo";
 import { groupLabelOf, groupTabs } from "./admin-nav";
 import { AdminNotes, AdminToolbar, type AdminNote, type ToolbarProps } from "./admin-ui";
 import "./admin.css";
@@ -47,12 +49,14 @@ function AdminNav({ tab }: { tab: string }) {
   );
 }
 
-export function AdminShell({ tab, title, lead, proves, blocked, error, toolbar, notes = [], children }: Props) {
+export async function AdminShell({ tab, title, lead, proves, blocked, error, toolbar, notes = [], children }: Props) {
   // 순서는 여기서만 정한다: 머리 → 툴바 → 알림(막힘 · 읽기 실패가 먼저) → 본문(숫자 띠 → 필터 → 섹션)
   const shellNotes: AdminNote[] = [];
   if (blocked === "forbidden") shellNotes.push({ tone: "danger", text: "관리자만 볼 수 있어요." });
   if (blocked === "no_db") shellNotes.push({ tone: "danger", text: "Supabase 연결 전이에요. .env.local을 확인해 주세요." });
   if (error) shellNotes.push({ tone: "danger", text: `불러오지 못했어요(없는 게 아니에요): ${error}` });
+  // 체험 관리자는 남의 데이터를 읽지 못해(I-demo-admin-read-guard) 화면이 비어 보인다: 고장이 아니라는 것을 한 줄로
+  if (!blocked && isPortfolioDemoAdmin((await getCurrentUser())?.id)) shellNotes.push({ tone: "info", text: PORTFOLIO_DEMO_READ_NOTE });
   return (
     <main className="admin" data-solo={blocked === "forbidden" ? "" : undefined}>
       {blocked === "forbidden" ? null : <AdminNav tab={tab} />}{/* P-12y M2: 관리자가 아니면 메뉴를 보이지 않고 안내만 */}
