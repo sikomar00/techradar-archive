@@ -6,6 +6,22 @@
 
 ---
 
+## I-demo-admin-db-guard · 2026-12-01 · 체험 관리자를 DB에서도 "보기만" 하게
+- 브랜치: `fix/demo-admin-db-guard`(portfolio-demo 1351780에서)
+- 출처: I-inbox-1-paste의 code-review(medium) 지적 1번, 사용자 결정(12-01 "1진행": DB에서 쓰기만 막는 안), 불변 5
+
+| 칸 | 내용 |
+|---|---|
+| 문제 | 체험 관리자 계정(`demo-admin@example.com`, 비밀번호는 화면 코드에 공개)이 운영 DB에서 `role = admin`이라, 서버를 거치지 않고 Supabase에 직접 부르면 `is_admin()`만 보는 쓰기 정책 · 함수를 모두 통과한다. 둘러보기 계정을 진짜 관리자로 올리고(`admin_grant_admin`), 진짜 관리자를 내리고(`admin_revoke_admin`, 관리자 5명이라 4명까지), 규칙 · 분류 · 숨김 · 신고 처리를 바꿀 수 있다. 서버 막기(`isPortfolioDemoAdmin`)는 Next 서버 동작에만 있다 |
+| 기대 결과 | `profiles.admin_read_only` 칸 + `is_admin_writer()` 함수. 운영의 쓰기 정책 8개와 함수 3개를 `is_admin_writer()`로 바꾸고, 체험 관리자 줄에 `admin_read_only = true`. 읽기 정책은 그대로라 "화면은 다 보이는" 체험은 유지. 마지막 관리자 검사는 쓰기 가능한 관리자만 센다 |
+| 영향 범위 | 새 마이그레이션 1개 + SQL 시험 1개, `app/blueprint/actions.ts` 템플릿 숨기기에 서버 막기 추가(지금은 DB만 믿고 있어 체험 관리자가 숨길 수 있었음). `chat_logs_admin_insert`는 그대로(관리자 챗봇의 하루 한도를 chat_logs로 세므로 막으면 오히려 한도가 풀림) |
+| 제약 | 운영 정책 · 함수 본문은 운영 정의(pg_policies · pg_get_functiondef, 12-01 읽기)를 그대로 옮기고 `is_admin()`만 바꾼다. 마이그레이션은 사용자 승인 뒤 운영에 먼저 |
+| 열린 질문 | 체험 관리자가 모든 사용자의 프로젝트 · 판단 · 내 기술 · 프로필을 **읽을 수** 있는 것(읽기 정책이 `is_admin()`)은 이번에 고치지 않는다. 비공개 데이터 노출이라 따로 정해야 함 |
+
+**결과:** 시험 1911 → 1917 모두 통과, 타입 검사 · 빌드 통과. code-review(medium) 지적 6개 중 5개 고침(계정을 못 찾으면 경고 · 운영-점검표 S5, 마지막 관리자 주석, 나중 마이그레이션 시험을 정의 덩어리만 보게, 체험 관리자가 숨기기를 누를 때 문구, 용어집 "체험 관리자"). 남은 1개는 열린 질문(읽기 노출). 운영 예행연습(12-01, 사용자 승인): 18개 항목 기대값 일치 · 실제 체험 계정 표시 1줄 · 되돌림 확인. 운영 적용 완료 2026-12-01 16:58 KST(`apply_migration`, 기록 20261201075857 `demo-admin-db-guard`, 사용자 승인): S5 체험 계정 보기 전용, 쓰기 관리자 4, 정책 8 · 함수 3 전환 확인. 확인하지 못한 것: S5의 `PORTFOLIO_DEMO_ADMIN_ID` 값 일치(Vercel 값은 사람이 봄), 앱 코드(템플릿 숨기기 문구 · 서버 막기)는 커밋 · 배포 전. 커밋 · 푸시 전.
+
+---
+
 ## I-blueprint-export-readability · 2026-11-25 · 청사진 "확정 · 내보내기" 창 가독성
 - 브랜치: `fix/blueprint-export-readability`(origin/main f12fdca에서)
 - 출처: 사용자 지시(11-25 "청사진 내보내기 화면 가독성이 너무 떨어짐")
