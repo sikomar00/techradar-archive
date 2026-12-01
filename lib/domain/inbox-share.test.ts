@@ -57,6 +57,8 @@ test("앱 설명서의 공유 대상은 같은 주소 · 사진 칸으로 POST m
   // 안드로이드는 적은 형식마다 공유 목록 조건을 만든다: 글(text/plain)이 없으면 링크 공유에 TechRadar가 안 뜬다(12-02 사용자 보고)
   const accept = manifest.match(/accept: \[([^\]]*)\]/)?.[1] ?? "";
   for (const type of ["image/jpeg", "image/png", "image/webp", "text/plain"]) assert.ok(accept.includes(`"${type}"`), `공유 대상 accept에 ${type}`);
+  // 확장자를 넣으면 삼성 인터넷에서 웹 앱 설치가 안 된다(12-02): 형식(MIME)만
+  for (const item of accept.split(",").map((x) => x.trim()).filter(Boolean)) assert.match(item, /^"[a-z]+\/[a-z0-9.+*-]+"$/, `accept는 MIME 형식만: ${item}`);
   assert.match(manifest, /\/pwa-icon\/192[\s\S]*\/pwa-icon\/512/);
   const route = readFileSync(`app${SHARE_RECEIVE_PATH}/route.ts`, "utf8");
   assert.match(route, /error=no-worker/);
