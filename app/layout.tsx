@@ -13,6 +13,7 @@ import { isPreviewUser, loginPreviewAllowed } from "@/lib/dev/login-preview";
 import { SAMPLE_RECENT } from "@/lib/dev/preview-data";
 import { getCurrentUser, type CurrentUser } from "@/lib/server/current-user";
 import { countCandidates } from "@/lib/server/marks";
+import { isOwner } from "@/lib/server/owner";
 import { getServerSupabase } from "@/lib/supabase/server";
 import "./tokens.css";
 import "./page.css"; // 공용 페이지 틀: 화면마다 다시 불러오지 않는다(P-12f ④)
@@ -69,7 +70,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             <ScanStatusLine admin={user?.role === "admin"} />
             <AlertBell pending={pending} login={user !== null} />
             {user !== null
-              ? <AccountMenu name={user?.nickname ?? "내 계정"} admin={user?.role === "admin"} />
+              ? <AccountMenu name={user?.nickname ?? "내 계정"} admin={user?.role === "admin"} owner={isOwner(user?.id)} />
               : <LoginLink className="site-nav-login">로그인</LoginLink>}
           </div>
         </nav>

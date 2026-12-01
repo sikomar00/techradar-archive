@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { addPastedLinks, listInboxItems } from "./inbox-store.ts";
+
+type Answer = { data: unknown; error: { message: string } | null };
+type Call = { table: string; op: string; rows?: unknown; options?: unknown; select?: string; filters: [string, unknown][]; order?: unknown; limit?: number };
+
+// 가짜 DB: 요청 모양을 남기고 정해 둔 답을 준다(taste-store.test.ts와 같은 방식)
+function fakeDb(answer: Answer) {
+  const calls: Call[] = [];
+  const db = {
+    from(table: string) {
+      const call: Call = { table, op: "select", filters: [] };
+      calls.push(call);
+      const builder: Record<string, unknown> = {
+        upsert: (rows: unknown, options: unknown) => ((call.op = "upsert"), (call.rows = rows), (call.options = options), builder),
+        select: (cols: string) => ((call.select = cols), builder),
+        eq: (c: string, v: unknown) => (call.filters.push([c, v]), builder),
+        order: (c: string, o: unknown) => ((call.order = [c, o]), builder),
+        limit: (n: number) => ((call.limit = n), builder),
+        then: (resolve: (a: Answer) => unknown) => resolve(answer),
+      };
+      return builder;
+    },
+  } as unknown as SupabaseClient;
+  return { db, calls };
+}
+
+const OWNER = "owner-1";
+
+test("붙여 넣은 링크는 주인 id로 한 줄씩, 같은 (주인, 주소)는 건너뛰게(ignoreDuplicates) 넣는다(불변 3)", async () => {
+  const { db, calls } = fakeDb({ data: [{ id: "i1" }], error: null });
+  const r = await addPastedLinks(db, OWNER, ["https://a.example/1", "https://a.example/2"]);
+  assert.deepEqual(r, { ok: true, added: 1, already: 1 });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].table, "inbox_items");
+  assert.equal(calls[0].op, "upsert");
+  assert.deepEqual(calls[0].rows, [
+    { owner_id: OWNER, kind: "link", url: "https://a.example/1" },
+    { owner_id: OWNER, kind: "link", url: "https://a.example/2" },
+  ]);
+  assert.deepEqual(calls[0].options, { onConflict: "owner_id,url", ignoreDuplicates: true });
+});
+
+test("저장이 실패하면 처리 완료로 말하지 않고 오류를 돌려준다(불변 4)", async () => {
+  const { db } = fakeDb({ data: null, error: { message: "permission denied for table inbox_items" } });
+  const r = await addPastedLinks(db, OWNER, ["https://a.example/1"]);
+  assert.equal(r.ok, false);
+});
+
+test("빈 목록은 DB를 부르지 않는다", async () => {
+  const { db, calls } = fakeDb({ data: [], error: null });
+  assert.deepEqual(await addPastedLinks(db, OWNER, []), { ok: true, added: 0, already: 0 });
+  assert.equal(calls.length, 0);
+});
+
+test("목록은 주인 것 중 예시가 아닌 줄만, 최근 것부터 읽는다", async () => {
+  const row = { id: "i1", created_at: "2026-12-01T01:00:00Z", kind: "link", url: "https://a.example/1", status: "pending", note: null, fail_reason: null };
+  const { db, calls } = fakeDb({ data: [row], error: null });
+  const items = await listInboxItems(db, OWNER);
+  assert.deepEqual(items, [{ id: "i1", createdAt: "2026-12-01T01:00:00Z", kind: "link", url: "https://a.example/1", status: "pending", note: null, failReason: null }]);
+  assert.deepEqual(calls[0].filters, [["owner_id", OWNER], ["is_example", false]]);
+  assert.deepEqual(calls[0].order, ["created_at", { ascending: false }]);
+  assert.ok(calls[0].limit && calls[0].limit > 0);
+});
+
+test("목록을 못 읽으면 빈 목록이 아니라 오류를 던진다(못 읽음을 '없음'으로 단정하지 않음, 불변 2)", async () => {
+  const { db } = fakeDb({ data: null, error: { message: "boom" } });
+  await assert.rejects(listInboxItems(db, OWNER));
+});

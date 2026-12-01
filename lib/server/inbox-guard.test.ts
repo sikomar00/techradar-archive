@@ -1,0 +1,36 @@
+// 수집함 비공개(PRD-NF9, 불변 5): 화면 · 서버 동작이 주인 확인 뒤에만 서비스 키를 부르는지 소스 순서로 본다.
+// 화면 컴포넌트는 서버 · Next에 묶여 가짜 DB 시험이 어려워 guest-pages.test.ts와 같은 방식을 쓴다.
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === "node_modules" || entry.name === ".next" ? [] : sourceFiles(path);
+    return /\.(ts|tsx)$/.test(entry.name) && !/\.test\.ts$/.test(entry.name) ? [path] : [];
+  });
+}
+
+test("수집함 화면 · 서버 동작은 주인 확인(isOwner) 뒤에만 서비스 키 클라이언트를 만든다", () => {
+  for (const f of ["app/inbox/page.tsx", "app/inbox/actions.ts"]) {
+    const s = readFileSync(f, "utf8");
+    const guard = s.search(/if \(!isOwner\(user\.id\)\)/), db = s.indexOf("getServiceSupabase()");
+    assert.ok(guard > 0, `${f}: 주인 확인이 있다`);
+    assert.ok(db > guard, `${f}: 서비스 키는 주인 확인 뒤에`);
+  }
+});
+
+test("inbox_items를 직접 부르는 곳은 inbox-store.ts 하나뿐이다(주인 id 거름망을 건너뛰지 않게)", () => {
+  const touching = ["app", "lib"].flatMap(sourceFiles)
+    .filter((path) => /from\(\s*["'`]inbox_items["'`]\s*\)/.test(readFileSync(path, "utf8")))
+    .map((path) => path.replaceAll("\\", "/"));
+  assert.deepEqual(touching, ["lib/server/inbox-store.ts"]);
+});
+
+test("수집함을 읽고 쓰는 함수를 부르는 app 파일은 모두 주인 확인을 한다", () => {
+  const callers = sourceFiles("app").filter((path) => /\b(addPastedLinks|listInboxItems)\(/.test(readFileSync(path, "utf8")));
+  assert.ok(callers.length > 0);
+  for (const path of callers) assert.match(readFileSync(path, "utf8"), /isOwner\(user\.id\)/, `${path}: 주인 확인이 없다`);
+});
