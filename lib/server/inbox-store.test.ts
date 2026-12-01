@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { addPastedLinks, listInboxItems } from "./inbox-store.ts";
+import { addPastedLinks, attachInboxText, BODY_MAX, listInboxItems, nextPendingItem } from "./inbox-store.ts";
 
 type Answer = { data: unknown; error: { message: string; code?: string } | null };
 type Call = { table: string; op: string; rows?: unknown; options?: unknown; select?: string; filters: [string, unknown][]; order?: unknown; limit?: number; in?: [string, unknown] };
@@ -16,6 +16,7 @@ function fakeDb(answerOf: Answer | ((table: string, call: Call) => Answer)) {
       calls.push(call);
       const builder: Record<string, unknown> = {
         upsert: (rows: unknown, options: unknown) => ((call.op = "upsert"), (call.rows = rows), (call.options = options), builder),
+        update: (rows: unknown) => ((call.op = "update"), (call.rows = rows), builder),
         select: (cols: string) => ((call.select = cols), builder),
         eq: (c: string, v: unknown) => (call.filters.push([c, v]), builder),
         order: (c: string, o: unknown) => ((call.order = [c, o]), builder),
@@ -109,4 +110,26 @@ test("뽑은 도구를 못 읽어도 오류를 던진다(도구 없음으로 보
 test("목록을 못 읽으면 빈 목록이 아니라 오류를 던진다(못 읽음을 '없음'으로 단정하지 않음, 불변 2)", async () => {
   const { db } = fakeDb({ data: null, error: { message: "boom" } });
   await assert.rejects(listInboxItems(db, OWNER));
+});
+
+test("본문 붙이기: 내 링크 카드 중 '실패'만 글과 함께 '정리 전'으로, 빈 글 · 너무 긴 글은 DB를 부르지 않는다", async () => {
+  const { db, calls } = fakeDb({ data: [{ id: "i1" }], error: null });
+  assert.equal(await attachInboxText(db, OWNER, "i1", "노션 본문"), true);
+  assert.deepEqual(calls[0].rows, { body: "노션 본문", status: "pending", fail_reason: null });
+  assert.deepEqual(calls[0].filters, [["id", "i1"], ["owner_id", OWNER], ["is_example", false], ["status", "failed"], ["kind", "link"]]);
+  const none = fakeDb({ data: [], error: null });
+  assert.equal(await attachInboxText(none.db, OWNER, "i1", "글"), false); // 바뀐 줄이 없으면(남의 카드 · 실패 아님) false
+  const skip = fakeDb({ data: [{ id: "i1" }], error: null });
+  assert.equal(await attachInboxText(skip.db, OWNER, "i1", ""), false);
+  assert.equal(await attachInboxText(skip.db, OWNER, "i1", "x".repeat(BODY_MAX + 1)), false);
+  assert.equal(skip.calls.length, 0);
+});
+
+test("정리할 카드는 붙여 넣은 본문과 함께 읽고, body 칸이 없는 DB면 그 칸 없이 다시 읽는다", async () => {
+  const withBody = fakeDb({ data: [{ id: "i1", url: "https://notion.site/x", body: "글" }], error: null });
+  assert.deepEqual(await nextPendingItem(withBody.db, OWNER), { id: "i1", url: "https://notion.site/x", body: "글" });
+  assert.equal(withBody.calls[0].select, "id, url, body");
+  const old = fakeDb((_t, call) => call.select?.includes("body") ? { data: null, error: { message: "column inbox_items.body does not exist", code: "42703" } } : { data: [{ id: "i1", url: "u" }], error: null });
+  assert.deepEqual(await nextPendingItem(old.db, OWNER), { id: "i1", url: "u", body: null });
+  assert.equal(old.calls.length, 2);
 });

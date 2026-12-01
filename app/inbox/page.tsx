@@ -4,17 +4,17 @@ import { linkKindOf } from "@/lib/domain/inbox-link";
 import { PASTE_MAX_LINES } from "@/lib/domain/inbox-paste";
 import { getCurrentUser } from "@/lib/server/current-user";
 import { INSTAGRAM_REASON } from "@/lib/server/inbox-read-link";
-import { type InboxItem, type InboxStatus, type InboxTool, listInboxItems } from "@/lib/server/inbox-store";
+import { BODY_MAX, type InboxItem, type InboxStatus, type InboxTool, listInboxItems } from "@/lib/server/inbox-store";
 import { isOwner } from "@/lib/server/owner";
 import { getServiceSupabase } from "@/lib/server/service-supabase";
 import { LoginNeeded } from "../login/login-needed";
-import { retryInboxAction } from "./actions";
+import { attachInboxTextAction, retryInboxAction } from "./actions";
 import { InboxProcessor } from "./inbox-processor";
 import { PasteForm } from "./paste-form";
 import "./inbox.css";
 
 // 수집함(IA-28, PRD-F51 · F59). 1단계: 주인만 링크를 붙여 넣어 카드로 모은다. 2단계: 화면을 열면 "정리 전" 카드를 AI가 하나씩 정리한다
-// (도구 이름 · 한 줄 설명 · 분류 제안 · 지도 대조, PRD-F53 · F55 · F56). 캡처 · 공유 받기 · 지도로 올리기는 다음 단계.
+// (도구 이름 · 한 줄 설명 · 분류 제안 · 지도 대조, PRD-F53 · F55 · F56). 못 읽은 링크는 카드에 본문 글을 붙여 넣어 정리(ADR 0047). 캡처 · 공유 받기 · 지도로 올리기는 다음 단계.
 // 주인이 아니면 DB를 부르기 전에 끝낸다(PRD-NF9, 불변 5). 예시 수집함(PRD-F60)은 6단계.
 export const maxDuration = 120; // 카드 하나 정리 = 링크 읽기 10초 + AI 30초 안팎 + 지도 대조 · 저장(PRD-NF10). AI가 느린 날을 위해 넉넉히
 export const dynamic = "force-dynamic"; // 개인 자료 화면이라 빌드 때 미리 그리거나 캐시하지 않는다(Supabase 설정 없이 빌드하면 정적으로 잡힘)
@@ -82,6 +82,19 @@ function InboxCard({ item }: { item: InboxItem }) {
           <input type="hidden" name="id" value={item.id} />
           <button type="submit" className="btn">다시 시도</button>
         </form>
+      ) : null}
+      {item.status === "failed" && item.kind === "link" ? (
+        // 노션처럼 서버가 못 읽는 페이지: 주인이 본문을 복사해 넣으면 그 글로 정리한다(ADR 0047). 글은 정리되면 지운다
+        <details className="inbox-body-paste">
+          <summary>본문 글을 직접 붙여 넣기</summary>
+          <form action={attachInboxTextAction}>
+            <p className="muted">페이지를 열어 본문을 모두 복사해 붙여 넣어 주세요. 정리가 끝나면 글은 지우고 뽑은 도구만 남겨요.</p>
+            <input type="hidden" name="id" value={item.id} />
+            <label className="sr-only" htmlFor={`body-${item.id}`}>붙여 넣을 본문</label>
+            <textarea id={`body-${item.id}`} name="body" rows={6} required maxLength={BODY_MAX} placeholder="여기에 본문을 붙여 넣어 주세요" />
+            <button type="submit" className="btn">이 글로 정리</button>
+          </form>
+        </details>
       ) : null}
       <p className="muted">받은 날 {received}</p>
     </li>

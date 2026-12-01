@@ -17,3 +17,8 @@
 .inbox-clue { overflow-wrap: anywhere; }
 .inbox-retry { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .inbox-retry .btn { min-height: 44px; }
+/* 실패 카드에 본문 글 붙여 넣기(ADR 0047): 접어 두고, 열면 입력칸이 카드 폭을 채운다 */
+.inbox-body-paste summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--ink-2); }
+.inbox-body-paste form { display: grid; gap: var(--space-2); }
+.inbox-body-paste textarea { font: inherit; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius); padding: var(--space-2) var(--space-3); min-height: 120px; resize: vertical; width: 100%; box-sizing: border-box; }
+.inbox-body-paste .btn { justify-self: start; min-height: 44px; }
