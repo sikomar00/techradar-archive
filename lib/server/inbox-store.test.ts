@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createHash } from "node:crypto";
-import { addCapture, addPastedLinks, attachInboxText, BODY_MAX, CAPTURE_BUCKET, listInboxItems, nextPendingItem, readCapture } from "./inbox-store.ts";
+import { addCapture, addPastedLinks, attachInboxText, BODY_MAX, CAPTURE_BUCKET, deleteInboxItemForever, discardInboxItem, listInboxItems, nextPendingItem, readCapture, readCategoryOptions, restoreInboxItem } from "./inbox-store.ts";
 
 type Answer = { data: unknown; error: { message: string; code?: string } | null };
-type Call = { table: string; op: string; rows?: unknown; options?: unknown; select?: string; filters: [string, unknown][]; order?: unknown; limit?: number; in?: [string, unknown] };
+type Call = { table: string; op: string; rows?: unknown; options?: unknown; select?: string; filters: [string, unknown][]; order?: unknown; limit?: number; in?: [string, unknown]; is?: [string, unknown][]; not?: [string, string, unknown][] };
 
 // 가짜 DB: 요청 모양을 남기고 정해 둔 답을 준다(taste-store.test.ts와 같은 방식)
 function fakeDb(answerOf: Answer | ((table: string, call: Call) => Answer)) {
@@ -18,6 +18,9 @@ function fakeDb(answerOf: Answer | ((table: string, call: Call) => Answer)) {
       const builder: Record<string, unknown> = {
         upsert: (rows: unknown, options: unknown) => ((call.op = "upsert"), (call.rows = rows), (call.options = options), builder),
         update: (rows: unknown) => ((call.op = "update"), (call.rows = rows), builder),
+        delete: () => ((call.op = "delete"), builder),
+        is: (c: string, v: unknown) => ((call.is ??= []).push([c, v]), builder),
+        not: (c: string, o: string, v: unknown) => ((call.not ??= []).push([c, o, v]), builder),
         select: (cols: string) => ((call.select = cols), builder),
         eq: (c: string, v: unknown) => (call.filters.push([c, v]), builder),
         order: (c: string, o: unknown) => ((call.order = [c, o]), builder),
@@ -77,29 +80,29 @@ test("뽑은 도구: 분류 이름(큰 › 세부), 지도 대조, 다른 카드
     { id: "i2", created_at: "2026-12-01T01:00:00Z", kind: "link", url: "https://a.example/2", title: "글 2", status: "review", note: null, fail_reason: null },
   ];
   const extracts = [
-    { item_id: "i1", name: "Mem0", one_liner: "기억", clue: null, type: "sdk", category_id: "c-mem", category_by: "ai", tech_id: "t1", map_checked: true, map_by: "repo" },
-    { item_id: "i1", name: "pg-mcp", one_liner: null, clue: null, type: null, category_id: null, category_by: null, tech_id: null, map_checked: false },
-    { item_id: "i2", name: "mem0", one_liner: null, clue: null, type: null, category_id: null, category_by: null, tech_id: null, map_checked: true },
+    { id: "e1", item_id: "i1", name: "Mem0", one_liner: "기억", clue: null, type: "sdk", category_id: "c-mem", category_by: "ai", tech_id: "t1", map_checked: true, map_by: "repo", promoted: "new" },
+    { id: "e2", item_id: "i1", name: "pg-mcp", one_liner: null, clue: null, type: null, category_id: null, category_by: null, tech_id: null, map_checked: false },
+    { id: "e3", item_id: "i2", name: "mem0", one_liner: null, clue: null, type: null, category_id: null, category_by: null, tech_id: null, map_checked: true },
   ];
   const cats = [{ id: "big", name: "AI 작업 방식", parent_id: null }, { id: "c-mem", name: "메모리·컨텍스트", parent_id: "big" }];
   const { db } = fakeDb((t) => ({ data: t === "inbox_items" ? rows : t === "inbox_extracts" ? extracts : cats, error: null }));
   const [first, second] = await listInboxItems(db, OWNER);
   assert.equal(first.title, "글 1");
   assert.deepEqual(first.tools, [
-    { name: "Mem0", oneLiner: "기억", clue: null, type: "sdk", category: "AI 작업 방식 › 메모리·컨텍스트", categoryBy: "ai", techId: "t1", mapBy: "repo", mapChecked: true, elsewhere: true },
-    { name: "pg-mcp", oneLiner: null, clue: null, type: null, category: null, categoryBy: null, techId: null, mapBy: null, mapChecked: false, elsewhere: false },
+    { id: "e1", name: "Mem0", oneLiner: "기억", clue: null, type: "sdk", category: "AI 작업 방식 › 메모리·컨텍스트", categoryId: "c-mem", categoryBy: "ai", techId: "t1", mapBy: "repo", mapChecked: true, elsewhere: true, promoted: "new" },
+    { id: "e2", name: "pg-mcp", oneLiner: null, clue: null, type: null, category: null, categoryId: null, categoryBy: null, techId: null, mapBy: null, mapChecked: false, elsewhere: false, promoted: null },
   ]);
   assert.equal(second.tools[0].elsewhere, true);
 });
 
-test("map_by 칸이 아직 없는 DB면 그 칸 없이 다시 읽고, 맞춘 방법은 모름(null)으로", async () => {
+test("새 칸(promoted · map_by)이 아직 없는 DB면 하나씩 빼고 다시 읽고, 맞춘 방법은 모름 · 올림 없음으로", async () => {
   const row = { id: "i1", created_at: "x", kind: "link", url: "u", title: null, status: "review", note: null, fail_reason: null };
   const ex = { item_id: "i1", name: "Mem0", one_liner: null, clue: null, type: null, category_id: null, category_by: null, tech_id: "t1", map_checked: true };
   const { db, calls } = fakeDb((t, call) => t === "inbox_items" ? { data: [row], error: null }
     : call.select?.includes("map_by") ? { data: null, error: { message: "column inbox_extracts.map_by does not exist", code: "42703" } } : { data: [ex], error: null });
   const [item] = await listInboxItems(db, OWNER);
-  assert.deepEqual(item.tools.map((x) => [x.techId, x.mapBy]), [["t1", null]]);
-  assert.equal(calls.filter((c) => c.table === "inbox_extracts").length, 2);
+  assert.deepEqual(item.tools.map((x) => [x.techId, x.mapBy, x.promoted]), [["t1", null, null]]);
+  assert.equal(calls.filter((c) => c.table === "inbox_extracts").length, 3); // map_by, promoted → map_by → 기본 칸
 });
 
 test("뽑은 도구를 못 읽어도 오류를 던진다(도구 없음으로 보이지 않게, 불변 2)", async () => {
@@ -193,4 +196,63 @@ test("목록: 캡처 카드는 10분짜리 서명 주소로 보이고, 주소를
   const items = await listInboxItems(bad.db, OWNER);
   assert.equal(items.length, 1);
   assert.equal(items[0].imageUrl, null);
+});
+
+// ───────── 5단계: 버리기 · 되살리기 · 완전히 지우기(PRD-F58, ADR 0049)
+test("버리기: 주인 카드 중 확인 대기 · 실패만, 실패 이유는 지우지 않는다", async () => {
+  const { db, calls } = fakeDb({ data: [{ id: "i1" }], error: null });
+  assert.equal(await discardInboxItem(db, OWNER, "i1"), true);
+  assert.deepEqual(calls[0].rows, { status: "discarded" });
+  assert.deepEqual(calls[0].filters, [["id", "i1"], ["owner_id", OWNER], ["is_example", false]]);
+  assert.deepEqual(calls[0].in, ["status", ["review", "failed"]]);
+  const none = fakeDb({ data: [], error: null });
+  assert.equal(await discardInboxItem(none.db, OWNER, "i1"), false);
+});
+
+test("되살리기: 실패 이유가 있으면 실패로, 없으면 확인 대기로(버린 카드만)", async () => {
+  const wasFailed = fakeDb((_t, call) => ({ data: call.not ? [{ id: "i1" }] : [], error: null }));
+  assert.equal(await restoreInboxItem(wasFailed.db, OWNER, "i1"), true);
+  assert.deepEqual(wasFailed.calls.map((c) => c.rows), [{ status: "failed" }]);
+  assert.ok(wasFailed.calls[0].filters.some(([c, v]) => c === "status" && v === "discarded"));
+  const wasReview = fakeDb((_t, call) => ({ data: call.is ? [{ id: "i1" }] : [], error: null }));
+  assert.equal(await restoreInboxItem(wasReview.db, OWNER, "i1"), true);
+  assert.deepEqual(wasReview.calls.map((c) => c.rows), [{ status: "failed" }, { status: "review" }]);
+  const neither = fakeDb({ data: [], error: null });
+  assert.equal(await restoreInboxItem(neither.db, OWNER, "i1"), false);
+});
+
+test("완전히 지우기: 버린 캡처는 사진 파일(Storage API)을 먼저 지우고 카드를 지운다", async () => {
+  const path = `${OWNER}/abc.jpg`;
+  const { db, calls } = fakeDb((_t, call) => ({ data: call.op === "select" ? [{ id: "i1", image_path: path }] : [{ id: "i1" }], error: null }));
+  const removed: string[][] = [];
+  (db as unknown as { storage: unknown }).storage = { from: (b: string) => ({ remove: async (ps: string[]) => (assert.equal(b, CAPTURE_BUCKET), removed.push(ps), { data: [], error: null }) }) };
+  assert.deepEqual(await deleteInboxItemForever(db, OWNER, "i1"), { ok: true });
+  assert.deepEqual(removed, [[path]]);
+  assert.deepEqual(calls.map((c) => c.op), ["select", "delete"]);
+  for (const c of calls) assert.ok(c.filters.some(([k, v]) => k === "status" && v === "discarded") && c.filters.some(([k, v]) => k === "owner_id" && v === OWNER));
+});
+
+test("완전히 지우기: 파일을 못 지우면 카드도 남기고, 버린 카드가 아니면 아무것도 지우지 않는다", async () => {
+  const { db, calls } = fakeDb((_t, call) => ({ data: call.op === "select" ? [{ id: "i1", image_path: `${OWNER}/abc.jpg` }] : [{ id: "i1" }], error: null }));
+  (db as unknown as { storage: unknown }).storage = { from: () => ({ remove: async () => ({ data: null, error: { message: "boom" } }) }) };
+  const r = await deleteInboxItemForever(db, OWNER, "i1");
+  assert.equal(r.ok, false);
+  assert.deepEqual(calls.map((c) => c.op), ["select"]);
+  const link = fakeDb((_t, call) => ({ data: call.op === "select" ? [{ id: "i2", image_path: null }] : [{ id: "i2" }], error: null }));
+  assert.deepEqual(await deleteInboxItemForever(link.db, OWNER, "i2"), { ok: true }); // 링크 카드는 파일 없이 카드만
+  const notDiscarded = fakeDb({ data: [], error: null });
+  assert.equal((await deleteInboxItemForever(notDiscarded.db, OWNER, "i3")).ok, false);
+  assert.equal(notDiscarded.calls.length, 1);
+  const otherFolder = fakeDb((_t, call) => ({ data: call.op === "select" ? [{ id: "i4", image_path: "someone/abc.jpg" }] : [{ id: "i4" }], error: null }));
+  assert.equal((await deleteInboxItemForever(otherFolder.db, OWNER, "i4")).ok, false);
+  assert.deepEqual(otherFolder.calls.map((c) => c.op), ["select"]);
+});
+
+test("[지도로 올리기] 분류 고르기: 큰 갈래마다 세부 갈래만, 세부가 없는 큰 갈래는 빼고, 못 읽으면 던진다", async () => {
+  const { db } = fakeDb({ data: [
+    { id: "b1", name: "개발 도구", parent_id: null }, { id: "s1", name: "MCP 서버", parent_id: "b1" }, { id: "s2", name: "에이전트", parent_id: "b1" },
+    { id: "b2", name: "빈 갈래", parent_id: null },
+  ], error: null });
+  assert.deepEqual(await readCategoryOptions(db), [{ name: "개발 도구", options: [{ id: "s1", name: "MCP 서버" }, { id: "s2", name: "에이전트" }] }]);
+  await assert.rejects(readCategoryOptions(fakeDb({ data: null, error: { message: "boom" } }).db), /분류 목록을 읽지 못함/);
 });

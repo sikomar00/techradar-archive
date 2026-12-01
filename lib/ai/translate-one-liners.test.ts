@@ -21,9 +21,21 @@ test("화면에 내보낼 한국어는 지금 원문을 번역한 것만(원문�
   assert.equal(currentKo({ one_liner: "Faster", one_liner_ko: "빠름", one_liner_ko_src: "Fast" }), null);
   assert.equal(currentKo({ one_liner: "Fast", one_liner_ko: null, one_liner_ko_src: null }), null);
   const k = koOf({ one_liner: "Fast", one_liner_ko: "빠름", one_liner_ko_src: "Fast", one_liner_ko_at: "2026-11-24T01:00:00Z", one_liner_source: "https://x.example" });
-  assert.deepEqual(k, { oneLinerKo: "빠름", oneLinerKoAt: "2026-11-24T01:00:00Z", oneLinerKoSrc: "Fast", oneLinerSource: "https://x.example" });
+  assert.deepEqual(k, { oneLinerKo: "빠름", oneLinerKoAt: "2026-11-24T01:00:00Z", oneLinerKoSrc: "Fast", oneLinerSource: "https://x.example", oneLinerKoKind: "translation" });
   const stale = koOf({ one_liner: "Faster", one_liner_ko: "빠름", one_liner_ko_src: "Fast", one_liner_ko_at: "2026-11-24T01:00:00Z", one_liner_source: "https://x.example" });
-  assert.deepEqual(stale, { oneLinerKo: null, oneLinerKoAt: null, oneLinerKoSrc: null, oneLinerSource: "https://x.example" }, "옛 번역은 내보내지 않지만 출처는 그대로");
+  assert.deepEqual(stale, { oneLinerKo: null, oneLinerKoAt: null, oneLinerKoSrc: null, oneLinerSource: "https://x.example", oneLinerKoKind: null }, "옛 번역은 내보내지 않지만 출처는 그대로");
+});
+
+test("수집함 AI 요약(summary_ko, ADR 0049): 지금 원문의 번역이 있으면 번역이 먼저, 없을 때만 요약을 '요약'으로", () => {
+  const both = koOf({ one_liner: "Fast", one_liner_ko: "빠름", one_liner_ko_src: "Fast", summary_ko: "요약", one_liner_source: "https://x.example" });
+  assert.deepEqual([both.oneLinerKo, both.oneLinerKoKind], ["빠름", "translation"]);
+  const noTranslation = koOf({ one_liner: "Fast", one_liner_ko: null, one_liner_ko_src: null, summary_ko: " 에이전트 기억 레이어 ", one_liner_source: "https://x.example" });
+  assert.deepEqual(noTranslation, { oneLinerKo: "에이전트 기억 레이어", oneLinerKoAt: null, oneLinerKoSrc: null, oneLinerSource: "https://x.example", oneLinerKoKind: "summary" });
+  const noOneLiner = koOf({ one_liner: null, summary_ko: "요약만", one_liner_source: "https://mem0.ai" }); // 사이트만 있는 기술(공식 설명 없음)
+  assert.deepEqual([noOneLiner.oneLinerKo, noOneLiner.oneLinerKoKind], ["요약만", "summary"]);
+  const stale = koOf({ one_liner: "Faster", one_liner_ko: "빠름", one_liner_ko_src: "Fast", summary_ko: "요약" }); // 옛 번역 대신 요약
+  assert.deepEqual([stale.oneLinerKo, stale.oneLinerKoKind], ["요약", "summary"]);
+  assert.equal(koOf({ one_liner: "Fast", summary_ko: "  " }).oneLinerKoKind, null);
 });
 
 test("묶기: 10개씩, 나머지는 마지막 묶음, 빈 목록은 0묶음", () => {
