@@ -25,8 +25,9 @@ export default function manifest(): MetadataRoute.Manifest {
       method: "POST",
       enctype: "multipart/form-data",
       // 안드로이드는 여기 적은 형식마다 공유 목록 조건을 만든다: 사진 형식만 적으면 링크(글, text/plain) 공유에는 TechRadar가 뜨지 않는다(12-02 사용자 보고).
-      // 글은 보통 text 칸으로 오고, 파일(.txt)로 오면 서비스 워커가 글로 읽는다
-      params: { title: "title", text: "text", url: "url", files: [{ name: SHARE_FILE_FIELD, accept: ["image/jpeg", "image/png", "image/webp", "text/plain", ".txt"] }] },
+      // 글은 보통 text 칸으로 오고, 파일로 오면 서비스 워커가 글로 읽는다.
+      // accept에는 형식(MIME)만 적는다: 확장자(".txt")를 넣었더니 삼성 인터넷에서 웹 앱 설치가 안 됐다(12-02 사용자 보고, 안드로이드 공유 조건은 형식으로만 만든다)
+      params: { title: "title", text: "text", url: "url", files: [{ name: SHARE_FILE_FIELD, accept: ["image/jpeg", "image/png", "image/webp", "text/plain"] }] },
     },
   };
 }
