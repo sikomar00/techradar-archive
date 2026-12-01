@@ -8,3 +8,12 @@
 .inbox-card p { margin: 0; }
 .inbox-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .inbox-card-url { overflow-wrap: anywhere; font-size: var(--text-sm); }
+/* 2단계: 뽑은 도구 · 정리 진행 · 다시 시도 */
+.inbox-progress { margin-bottom: var(--space-3); }
+.inbox-tools { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: grid; gap: var(--space-2); }
+.inbox-tool { border-left: 2px solid var(--color-border-strong); padding-left: var(--space-3); display: grid; gap: 2px; min-width: 0; }
+.inbox-tool-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.inbox-tool-head a.badge { text-decoration: none; }
+.inbox-clue { overflow-wrap: anywhere; }
+.inbox-retry { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.inbox-retry .btn { min-height: 44px; }
