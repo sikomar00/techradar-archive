@@ -24,7 +24,9 @@ export default function manifest(): MetadataRoute.Manifest {
       action: SHARE_RECEIVE_PATH,
       method: "POST",
       enctype: "multipart/form-data",
-      params: { title: "title", text: "text", url: "url", files: [{ name: SHARE_FILE_FIELD, accept: ["image/jpeg", "image/png", "image/webp"] }] },
+      // 안드로이드는 여기 적은 형식마다 공유 목록 조건을 만든다: 사진 형식만 적으면 링크(글, text/plain) 공유에는 TechRadar가 뜨지 않는다(12-02 사용자 보고).
+      // 글은 보통 text 칸으로 오고, 파일(.txt)로 오면 서비스 워커가 글로 읽는다
+      params: { title: "title", text: "text", url: "url", files: [{ name: SHARE_FILE_FIELD, accept: ["image/jpeg", "image/png", "image/webp", "text/plain", ".txt"] }] },
     },
   };
 }

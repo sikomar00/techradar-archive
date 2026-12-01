@@ -12,6 +12,7 @@ const SHARE_DB_VERSION = 1;
 const SHARE_MAX_FILES = 10;
 const SHARE_MAX_FILE_BYTES = 20 * 1024 * 1024;
 const TEXT_MAX = 5000; // 제목 · 글 · 주소 칸 하나의 길이
+const TEXT_FILE_MAX_BYTES = 100 * 1024; // 글이 파일(.txt)로 올 때 읽는 한도
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -61,10 +62,19 @@ async function receive(request) {
       const v = form.get(name);
       return typeof v === "string" ? v.slice(0, TEXT_MAX) : "";
     };
-    const all = form.getAll(SHARE_FILE_FIELD).filter((f) => typeof f === "object" && f !== null && f.size > 0);
+    const parts = form.getAll(SHARE_FILE_FIELD).filter((f) => typeof f === "object" && f !== null && f.size > 0);
+    // 링크 공유가 글 파일(text/plain · .txt)로 오기도 한다: 사진이 아니라 글로 읽어 글 칸에 붙인다
+    const isText = (f) => f.type === "text/plain" || /\.txt$/i.test(f.name || "");
+    let shared = text("text");
+    let tooBigText = 0; // 너무 큰 글 파일은 읽지 않고 받지 않은 수에 센다(조용히 사라지지 않게)
+    for (const f of parts.filter(isText)) {
+      if (f.size <= TEXT_FILE_MAX_BYTES) shared = `${shared}\n${await f.text()}`.trim().slice(0, TEXT_MAX);
+      else tooBigText++;
+    }
+    const all = parts.filter((f) => !isText(f));
     const files = all.filter((f) => f.size <= SHARE_MAX_FILE_BYTES).slice(0, SHARE_MAX_FILES);
-    const entry = { at: Date.now(), title: text("title"), text: text("text"), url: text("url"), files, dropped: all.length - files.length };
-    if (!entry.title.trim() && !entry.text.trim() && !entry.url.trim() && files.length === 0) return to(all.length > 0 ? "/share?error=too-big" : "/share?error=empty");
+    const entry = { at: Date.now(), title: text("title"), text: shared, url: text("url"), files, dropped: all.length - files.length + tooBigText };
+    if (!entry.title.trim() && !entry.text.trim() && !entry.url.trim() && files.length === 0) return to(entry.dropped > 0 ? "/share?error=too-big" : "/share?error=empty");
     await save(entry);
     return to("/share");
   } catch (e) {

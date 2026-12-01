@@ -54,6 +54,9 @@ test("앱 설명서의 공유 대상은 같은 주소 · 사진 칸으로 POST m
   assert.match(manifest, /method: "POST"/);
   assert.match(manifest, /enctype: "multipart\/form-data"/);
   assert.match(manifest, /files: \[\{ name: SHARE_FILE_FIELD/);
+  // 안드로이드는 적은 형식마다 공유 목록 조건을 만든다: 글(text/plain)이 없으면 링크 공유에 TechRadar가 안 뜬다(12-02 사용자 보고)
+  const accept = manifest.match(/accept: \[([^\]]*)\]/)?.[1] ?? "";
+  for (const type of ["image/jpeg", "image/png", "image/webp", "text/plain"]) assert.ok(accept.includes(`"${type}"`), `공유 대상 accept에 ${type}`);
   assert.match(manifest, /\/pwa-icon\/192[\s\S]*\/pwa-icon\/512/);
   const route = readFileSync(`app${SHARE_RECEIVE_PATH}/route.ts`, "utf8");
   assert.match(route, /error=no-worker/);
@@ -71,4 +74,13 @@ test("공유 받기 서비스 워커는 수집함 · 공유 화면에서만 등�
   };
   walk("app");
   assert.deepEqual(users.sort(), ["app/inbox/page.tsx", "app/share/page.tsx"]);
+});
+
+test("서비스 워커: 글 파일(text/plain · .txt)은 사진으로 두지 않고 글 칸에 붙인다(링크 공유가 파일로 오는 앱)", () => {
+  const sw = readFileSync("public/sw.js", "utf8");
+  assert.match(sw, /const isText = \(f\) => f\.type === "text\/plain" \|\| \/\\\.txt\$\/i\.test/);
+  assert.match(sw, /const all = parts\.filter\(\(f\) => !isText\(f\)\);/);
+  assert.match(sw, /text: shared,/);
+  assert.match(sw, /dropped: all\.length - files\.length \+ tooBigText/, "너무 큰 글 파일도 받지 않은 수에");
+  assert.match(sw, /entry\.dropped > 0 \? "\/share\?error=too-big"/);
 });
