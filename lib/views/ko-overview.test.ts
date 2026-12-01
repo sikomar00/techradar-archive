@@ -7,7 +7,8 @@ const EN = "Web scraping MCP server";
 const SRC = "https://github.com/example/scraper";
 
 test("번역 있음: 한국어를 먼저, [원문 보기]용 영어 원문 · 출처를 같이", () => {
-  assert.deepEqual(koOverview({ oneLiner: EN, oneLinerKo: " 웹 페이지를 긁어 오는 MCP 서버 ", oneLinerSource: SRC }), { ko: "웹 페이지를 긁어 오는 MCP 서버", original: EN, source: SRC });
+  assert.deepEqual(koOverview({ oneLiner: EN, oneLinerKo: " 웹 페이지를 긁어 오는 MCP 서버 ", oneLinerSource: SRC }), { ko: "웹 페이지를 긁어 오는 MCP 서버", original: EN, source: SRC, label: "AI 번역" });
+  assert.equal(koOverview({ oneLiner: null, oneLinerKo: "에이전트 기억", oneLinerSource: SRC, oneLinerKoKind: "summary" })?.label, "AI 요약", "수집함 요약은 번역으로 보이지 않게(ADR 0049)");
   assert.equal(koOverview({ oneLiner: EN, oneLinerKo: "개요", oneLinerSource: "javascript:alert(1)" })?.source, null, "출처 링크는 http(s)만");
 });
 

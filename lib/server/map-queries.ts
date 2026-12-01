@@ -20,10 +20,23 @@ export const ID_CHUNK = 40;
  *  shortcut: 고정 시각, 카탈로그를 다시 처음부터 채우면 이 값을 바꾼다 */
 export const CATALOG_FIRST_FILL = "2026-11-20T00:00:00Z";
 /** 지도가 쓰는 기술 칸 = 로그인 전에도 내보내는 공개 칸(ADR 0029). 등급 근거 원문·두께 이유·상태를 정한 주체 같은 내부 칸은 넣지 않는다 */
-export const TECH_COLUMNS = "id, tech_key, created_at, display_name, type, hosts, category_id, grade, grade_reason, one_liner, repo_url, license, last_activity_at, last_activity_kind, last_checked_ok_at, collect_error_kind, signals, status, depth, is_simulated, is_official, one_liner_source, one_liner_ko, one_liner_ko_src, one_liner_ko_at";
+const BASE_TECH_COLUMNS = "id, tech_key, created_at, display_name, type, hosts, category_id, grade, grade_reason, one_liner, repo_url, license, last_activity_at, last_activity_kind, last_checked_ok_at, collect_error_kind, signals, status, depth, is_simulated, is_official, one_liner_source, one_liner_ko, one_liner_ko_src, one_liner_ko_at";
+/** summary_ko: 수집함에서 주인이 올린 AI 요약(ADR 0049, 공개 칸) */
+export const TECH_COLUMNS = `${BASE_TECH_COLUMNS}, summary_ko`;
 
 // 한국어 개요(P-12r)와 한 줄 설명 출처(원문 보기 링크)도 공개 칸이다: 공개 목록 조건(one_liner_source 있음)에 든 줄만 읽는다
 const READ_COLUMNS = TECH_COLUMNS;
+
+/** summary_ko 칸(마이그레이션 202612011700)이 아직 없는 DB면 그 칸 없이 다시 읽는다(#135 방식: 지도 전체가 깨지지 않게, 요약만 안 보임).
+ *  칸 없음 오류만 다시 읽고, 다른 오류는 그대로 던진다(불변 2) */
+async function withTechColumns<T>(run: (columns: string) => Promise<T>): Promise<T> {
+  try {
+    return await run(READ_COLUMNS);
+  } catch (e) {
+    if (e instanceof Error && /summary_ko/.test(e.message) && /does not exist|42703/.test(e.message)) return run(BASE_TECH_COLUMNS);
+    throw e;
+  }
+}
 
 // 연동 서비스 · 개념은 카탈로그에 설명을 쓰지 않고 정해 둔 글로(ADR 0029 4항). createdAt은 NEW 기준으로만 쓴다. 레지스트리 대량 채우기분은 null(11-20 하루에 3,700여 개가 NEW가 됐던 일)
 const toTech = (r: Row): CatalogTech => ({
@@ -79,7 +92,11 @@ const sinceDays = (now: Date, days: number) => { const at = new Date(now.getTime
  * 사라진 기술, (시연 계정이 아니면) 시뮬레이터 기술은 뺀다. 공개 목록(소개 출처가 있음)만(불변 5, ADR 0029). 내 기술은 readMapInput이 id로 따로 읽어 늘 보인다
  */
 export async function readCatalog(db: SupabaseClient, isDemo: boolean, cats: Category[]): Promise<CatalogTech[]> {
-  const listed = () => listedTechs(db, READ_COLUMNS, isDemo);
+  return withTechColumns((columns) => readCatalogWith(db, isDemo, cats, columns));
+}
+
+async function readCatalogWith(db: SupabaseClient, isDemo: boolean, cats: Category[], columns: string): Promise<CatalogTech[]> {
+  const listed = () => listedTechs(db, columns, isDemo);
   // 두꺼운 것 먼저(글자순 thick < thin), 별이 많은 순(없으면 뒤로), 같으면 최근에 들어온 것
   const ranked = <Q extends ReturnType<typeof listed>>(q: Q) => q.order("depth").order("signals->stars", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).order("id");
   const ids = devCategoryIds(cats), devFilter = [`type.in.(${DEV_TYPES.join(",")})`, ...(ids.length ? [`category_id.in.(${ids.join(",")})`] : [])].join(",");
@@ -102,7 +119,7 @@ export const NEW_RULE_VERSION = "new-bulk-1";
 /** 로그인 전 지도에 꼭 올릴 기술(새 기술의 "지도에서 보기" sel=): 1,200개 밖이어도 공개 목록 기술이면 */
 export async function readListedByIds(db: SupabaseClient, ids: string[]): Promise<CatalogTech[]> {
   if (!ids.length) return [];
-  return rowsOrThrow(await listedTechs(db, READ_COLUMNS).in("id", ids), "고른 기술을 읽지 못함").map(toTech);
+  return withTechColumns(async (columns) => rowsOrThrow(await listedTechs(db, columns).in("id", ids), "고른 기술을 읽지 못함").map(toTech));
 }
 
 export async function readGuestMapInput(db: SupabaseClient): Promise<MapInput> {
@@ -138,8 +155,8 @@ export async function readMapInput(db: SupabaseClient, userId: string, isDemo: b
   const have = new Set(catalog.map((t) => t.id));
   // 내 기술 · 비교군 · 내가 표시한 기술 · 꼭 올릴 기술은 1,200개 밖이어도 올린다(내 레이더에서 "지도에서 보기"가 늘 열리게)
   const missing = [...new Set([...ids, ...relations.flatMap((r) => [r.a, r.b]), ...marks.map((m) => m.techId), ...extraIds])].filter((id) => !have.has(id));
-  const techRows = (await Promise.all(chunks(missing).map((c) => db.from("technologies").select(READ_COLUMNS).in("id", c))))
-    .flatMap((res) => rowsOrThrow(res, "기술 정보를 읽지 못함"));
+  const techRows = await withTechColumns(async (columns) => (await Promise.all(chunks(missing).map((c) => db.from("technologies").select(columns).in("id", c))))
+    .flatMap((res) => rowsOrThrow(res, "기술 정보를 읽지 못함")));
   const myIds = new Set(ids);
   // 둘레의 비교군은 쓸 수 있는 대안만: 사라진 기술·(시연 계정이 아니면) 시뮬레이터 기술은 뺀다. 얇은 기술은 남긴다(운영은 두꺼운 기술이 3개뿐이라 빼면 비교군이 거의 사라짐)
   const usable = (r: Row) => myIds.has(r.id) || (r.status !== "gone" && (isDemo || !r.is_simulated));

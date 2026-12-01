@@ -14,7 +14,7 @@ export type CatalogTechDetail = {
     oneLiner: string | null; repoUrl: string | null; license: string | null; lastActivityAt: string | null; lastActivityKind: string | null;
     isOfficial: boolean; lastCheckedOkAt: string | null; collectErrorKind: string | null;
     /** 한국어 개요(P-12r): 지금 원문을 번역한 것만, 없으면 null. Src = 번역한 영어 원문, Source = 그 한 줄 설명의 출처 주소 */
-    oneLinerKo?: string | null; oneLinerKoAt?: string | null; oneLinerKoSrc?: string | null; oneLinerSource?: string | null;
+    oneLinerKo?: string | null; oneLinerKoAt?: string | null; oneLinerKoSrc?: string | null; oneLinerSource?: string | null; oneLinerKoKind?: "translation" | "summary" | null;
   };
   /** 이 기술을 쓰는 내 줄(내 기술 상세로 가는 길). 보관한 프로젝트 것은 뺀다 */
   mine: { id: string; projectName: string }[];
@@ -24,19 +24,21 @@ export type CatalogTechDetail = {
   events: { at: string; status: "interest" | "candidate" | "hold" | null; reason: string | null }[];
 };
 
-const COLUMNS = "id, tech_key, display_name, type, status, grade, grade_reason, one_liner, one_liner_source, repo_url, license, last_activity_at, last_activity_kind, is_official, last_checked_ok_at, collect_error_kind, is_simulated, one_liner_ko, one_liner_ko_src, one_liner_ko_at";
+const BASE_COLUMNS = "id, tech_key, display_name, type, status, grade, grade_reason, one_liner, one_liner_source, repo_url, license, last_activity_at, last_activity_kind, is_official, last_checked_ok_at, collect_error_kind, is_simulated, one_liner_ko, one_liner_ko_src, one_liner_ko_at";
+const COLUMNS = `${BASE_COLUMNS}, summary_ko`; // 수집함에서 올린 AI 요약(ADR 0049). 칸이 없는 DB면 그 칸 없이 다시 읽는다(#135)
 const fail = (what: string, e: { message: string }) => new Error(`${what}: ${maskSecrets(e.message)}`);
 
 /** 없거나 볼 수 없으면 null(화면은 404), 읽기에 실패하면 던진다 */
 /** user = null은 로그인 전(P-12f 손님): db는 서버 키, 카탈로그 공개 목록의 칸만 읽고 내 줄 · 내 판단은 읽지 않는다(빈 목록, 불변 5) */
 export async function getCatalogTechDetail(db: SupabaseClient, user: { id: string; isDemo: boolean } | null, techId: string): Promise<CatalogTechDetail | null> {
   const none = Promise.resolve({ data: [] as Row[], error: null });
-  const [t, mine, ev] = await Promise.all([
+  const [first, mine, ev] = await Promise.all([
     db.from("technologies").select(COLUMNS).eq("id", techId).maybeSingle(),
     // 지도와 같은 "내 기술": 숨기지 않았고 보관하지 않은 프로젝트의 줄
     user ? db.from("my_technologies").select("id, projects!inner(name, archived_at)").eq("owner_id", user.id).eq("tech_id", techId).is("hidden_at", null).is("projects.archived_at", null) : none,
     user ? db.from("tech_mark_events").select("created_at, new_status, reason").eq("user_id", user.id).eq("tech_id", techId).order("created_at", { ascending: false }).limit(20) : none,
   ]);
+  const t = first.error && /summary_ko/.test(first.error.message) ? await db.from("technologies").select(BASE_COLUMNS).eq("id", techId).maybeSingle() : first;
   const isDemo = user?.isDemo ?? false;
   for (const [r, what] of [[t, "기술을 읽지 못함"], [mine, "사용 중인 항목을 읽지 못함"], [ev, "내 판단 기록을 읽지 못함"]] as const) if (r.error) throw fail(what, r.error);
   const row = t.data as Row | null;

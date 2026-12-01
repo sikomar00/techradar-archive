@@ -10,8 +10,10 @@ export type InboxStatus = "pending" | "review" | "promoted" | "discarded" | "fai
 /** 카드에서 뽑은 도구 하나(2단계). category = "큰 갈래 › 세부 갈래", elsewhere = 같은 이름이 다른 카드에도 있음(PRD-F56).
  * mapBy = 지도와 어떻게 맞췄는지: key · repo는 확실, name(이름만 같음)이나 모름(null)은 다른 프로젝트일 수 있어 화면이 약하게 보여 준다 */
 export type InboxTool = {
-  name: string; oneLiner: string | null; clue: string | null; type: string | null;
-  category: string | null; categoryBy: "rule" | "ai" | null; techId: string | null; mapBy: "key" | "repo" | "name" | null; mapChecked: boolean; elsewhere: boolean;
+  id: string; name: string; oneLiner: string | null; clue: string | null; type: string | null;
+  category: string | null; categoryId: string | null; categoryBy: "rule" | "ai" | null; techId: string | null; mapBy: "key" | "repo" | "name" | null; mapChecked: boolean; elsewhere: boolean;
+  /** 5단계: 지도에 올린 줄('new' = 새 기술을 만듦, 'interest' = 있던 기술에 관심). 안 올렸으면 null */
+  promoted: "new" | "interest" | null;
 };
 export type InboxItem = {
   id: string;
@@ -73,15 +75,16 @@ export async function listInboxItems(db: SupabaseClient, ownerId: string): Promi
 }
 
 type ExtractRow = {
-  item_id: string; name: string; one_liner: string | null; clue: string | null; type: string | null;
-  category_id: string | null; category_by: "rule" | "ai" | null; tech_id: string | null; map_checked: boolean; map_by?: "key" | "repo" | "name" | null;
+  id: string; item_id: string; name: string; one_liner: string | null; clue: string | null; type: string | null;
+  category_id: string | null; category_by: "rule" | "ai" | null; tech_id: string | null; map_checked: boolean; map_by?: "key" | "repo" | "name" | null; promoted?: "new" | "interest" | null;
 };
-const EXTRACT_COLUMNS = "item_id, name, one_liner, clue, type, category_id, category_by, tech_id, map_checked";
+const EXTRACT_COLUMNS = "id, item_id, name, one_liner, clue, type, category_id, category_by, tech_id, map_checked";
 
 async function readTools(db: SupabaseClient, itemIds: string[]): Promise<Map<string, InboxTool[]>> {
   const read = (columns: string) => db.from("inbox_extracts").select(columns).in("item_id", itemIds).order("position", { ascending: true });
-  let ex = await read(`${EXTRACT_COLUMNS}, map_by`);
-  // map_by 칸이 아직 없는 DB(마이그레이션 202612011400 전)면 그 칸 없이 읽는다: 맞춘 방법을 모르면 화면이 약하게 보여 준다(#135 방식)
+  let ex = await read(`${EXTRACT_COLUMNS}, map_by, promoted`);
+  // 새 칸이 아직 없는 DB면 그 칸 없이 읽는다(#135 방식): promoted(202612011700 전)가 없으면 "안 올림", map_by(202612011400 전)도 없으면 약하게 보여 준다
+  if (ex.error?.code === "42703") ex = await read(`${EXTRACT_COLUMNS}, map_by`);
   if (ex.error?.code === "42703") ex = await read(EXTRACT_COLUMNS);
   if (ex.error) throw new Error(`뽑은 도구를 읽지 못함: ${ex.error.message}`);
   const extracts = (ex.data ?? []) as unknown as ExtractRow[]; // select 문자열을 합쳐 만들어 타입 추론이 안 된다
@@ -96,9 +99,10 @@ async function readTools(db: SupabaseClient, itemIds: string[]): Promise<Map<str
   for (const e of extracts) {
     const list = out.get(e.item_id) ?? [];
     list.push({
-      name: e.name, oneLiner: e.one_liner, clue: e.clue, type: e.type,
-      category: e.category_id ? labels.get(e.category_id) ?? null : null, categoryBy: e.category_id ? e.category_by : null,
+      id: e.id, name: e.name, oneLiner: e.one_liner, clue: e.clue, type: e.type,
+      category: e.category_id ? labels.get(e.category_id) ?? null : null, categoryId: e.category_id, categoryBy: e.category_id ? e.category_by : null,
       techId: e.tech_id, mapBy: e.tech_id ? e.map_by ?? null : null, mapChecked: e.map_checked, elsewhere: (cardsByName.get(e.name.toLowerCase())?.size ?? 0) > 1,
+      promoted: e.promoted ?? null,
     });
     out.set(e.item_id, list);
   }
@@ -111,6 +115,17 @@ async function categoryLabels(db: SupabaseClient): Promise<Map<string, string>> 
   const rows = (data ?? []) as { id: string; name: string; parent_id: string | null }[];
   const names = new Map(rows.map((r) => [r.id, r.name]));
   return new Map(rows.map((r) => [r.id, r.parent_id && names.has(r.parent_id) ? `${names.get(r.parent_id)} › ${r.name}` : r.name]));
+}
+
+/** [지도로 올리기] 분류 고르기: 큰 갈래마다 세부 갈래(지도에는 세부 갈래만 붙는다, DB 함수도 같은 규칙). 못 읽으면 던진다 */
+export type CategoryGroup = { name: string; options: { id: string; name: string }[] };
+export async function readCategoryOptions(db: SupabaseClient): Promise<CategoryGroup[]> {
+  const { data, error } = await db.from("categories").select("id, name, parent_id").order("name");
+  if (error) throw new Error(`분류 목록을 읽지 못함: ${error.message}`);
+  const rows = (data ?? []) as { id: string; name: string; parent_id: string | null }[];
+  return rows.filter((r) => !r.parent_id)
+    .map((big) => ({ name: big.name, options: rows.filter((r) => r.parent_id === big.id).map((r) => ({ id: r.id, name: r.name })) }))
+    .filter((g) => g.options.length > 0);
 }
 
 // ───────── 2단계: 카드 정리(lib/server/inbox-process.ts)가 쓰는 읽기 · 쓰기. 모두 주인 id · 예시 아님으로 거른다
@@ -198,4 +213,73 @@ async function signedCaptureUrls(db: SupabaseClient, paths: string[]): Promise<M
   if (error) { console.error("캡처 서명 주소를 만들지 못함", error.message); return out; }
   for (const d of data ?? []) if (d.path && d.signedUrl && !d.error) out.set(d.path, d.signedUrl);
   return out;
+}
+
+// ───────── 5단계: 지도로 올리기 · 버리기 · 되살리기 · 완전히 지우기(PRD-F57 · F58, ADR 0049)
+
+/** 버리기: "확인 대기" · "실패" 카드만. 실패 이유는 남겨 되살리면 "실패"로 돌아간다. 바꾼 카드가 없으면 false */
+export async function discardInboxItem(db: SupabaseClient, ownerId: string, itemId: string): Promise<boolean> {
+  const { data, error } = await db.from("inbox_items").update({ status: "discarded" })
+    .eq("id", itemId).eq("owner_id", ownerId).eq("is_example", false).in("status", ["review", "failed"]).select("id");
+  return !error && (data?.length ?? 0) === 1;
+}
+
+/** 되살리기: 버린 카드를 버리기 전 상태로(실패 이유가 있으면 "실패", 없으면 "확인 대기"). 같은 카드에 두 번 눌러도 한 번만 바뀐다 */
+export async function restoreInboxItem(db: SupabaseClient, ownerId: string, itemId: string): Promise<boolean> {
+  const back = (status: "failed" | "review", hasReason: boolean) => {
+    const q = db.from("inbox_items").update({ status }).eq("id", itemId).eq("owner_id", ownerId).eq("is_example", false).eq("status", "discarded");
+    return (hasReason ? q.not("fail_reason", "is", null) : q.is("fail_reason", null)).select("id");
+  };
+  const failed = await back("failed", true);
+  if (failed.error) return false;
+  if ((failed.data?.length ?? 0) === 1) return true;
+  const review = await back("review", false);
+  return !review.error && (review.data?.length ?? 0) === 1;
+}
+
+export type DeleteResult = { ok: true } | { ok: false; error: string };
+
+/** 완전히 지우기: 버린 카드만. 캡처면 사진 파일을 Storage API로 먼저 지우고(SQL로는 저장소 파일을 못 지움, debug-note 12-01) 카드를 지운다(뽑은 도구는 함께 지워짐).
+ *  파일을 먼저 지워야 실패해도 다시 누를 수 있다: 파일이 없으면 지우기는 그냥 지나가고 카드만 지운다. 지도에 올린 기술은 그대로 남는다 */
+export async function deleteInboxItemForever(db: SupabaseClient, ownerId: string, itemId: string): Promise<DeleteResult> {
+  const found = await db.from("inbox_items").select("id, image_path").eq("id", itemId).eq("owner_id", ownerId).eq("is_example", false).eq("status", "discarded").limit(1);
+  if (found.error) return { ok: false, error: `카드를 읽지 못함: ${found.error.message}` };
+  const row = (found.data?.[0] ?? null) as { id: string; image_path: string | null } | null;
+  if (!row) return { ok: false, error: "버린 카드가 아니거나 이미 지워졌어요." };
+  if (row.image_path) {
+    if (!row.image_path.startsWith(`${ownerId}/`)) return { ok: false, error: "주인 폴더가 아닌 캡처" };
+    const removed = await db.storage.from(CAPTURE_BUCKET).remove([row.image_path]);
+    if (removed.error) return { ok: false, error: `사진 파일을 지우지 못함: ${removed.error.message}` };
+  }
+  const del = await db.from("inbox_items").delete().eq("id", itemId).eq("owner_id", ownerId).eq("is_example", false).eq("status", "discarded").select("id");
+  if (del.error) return { ok: false, error: `카드를 지우지 못함: ${del.error.message}` };
+  return (del.data?.length ?? 0) === 1 ? { ok: true } : { ok: false, error: "버린 카드가 아니거나 이미 지워졌어요." };
+}
+
+/** 올릴 도구 줄 하나(주인 카드 · 예시 아님). 없으면 null, 못 읽으면 던진다 */
+export type PromoteTarget = { id: string; itemId: string; itemStatus: InboxStatus; name: string; techId: string | null; promoted: "new" | "interest" | null };
+export async function readPromoteTarget(db: SupabaseClient, ownerId: string, extractId: string): Promise<PromoteTarget | null> {
+  const { data, error } = await db.from("inbox_extracts").select("id, item_id, name, tech_id, promoted, inbox_items!inner(status, owner_id, is_example)")
+    .eq("id", extractId).eq("inbox_items.owner_id", ownerId).eq("inbox_items.is_example", false).limit(1);
+  if (error) throw new Error(`올릴 도구를 읽지 못함: ${error.message}`);
+  const row = data?.[0] as unknown as { id: string; item_id: string; name: string; tech_id: string | null; promoted: "new" | "interest" | null; inbox_items: { status: InboxStatus } | { status: InboxStatus }[] } | undefined;
+  if (!row) return null;
+  const item = Array.isArray(row.inbox_items) ? row.inbox_items[0] : row.inbox_items;
+  return { id: row.id, itemId: row.item_id, itemStatus: item.status, name: row.name, techId: row.tech_id, promoted: row.promoted };
+}
+
+/** 새로 넣을 기술(공개 칸만). 카드의 링크 · 캡처 · 메모는 여기 오지 않는다(PRD-F57) */
+export type NewTech = { tech_key: string; display_name: string; type: string; category_id: string | null; one_liner: string | null; one_liner_source: string; repo_url: string | null; summary_ko: string | null };
+export type PromoteResult = { ok: true; techId: string; created: boolean; already: boolean } | { ok: false; error: string; code?: string };
+
+/** DB 함수 한 번(한 거래): 새 기술 넣기 또는 있던 기술 · 줄 기록 · 카드 "지도에 올림" */
+export async function promoteExtract(db: SupabaseClient, ownerId: string, extractId: string, target: { techId: string } | { newTech: NewTech }): Promise<PromoteResult> {
+  const { data, error } = await db.rpc("inbox_promote_extract", {
+    p_extract: extractId, p_owner: ownerId,
+    p_tech_id: "techId" in target ? target.techId : null,
+    p_new: "newTech" in target ? target.newTech : null,
+  });
+  if (error) return { ok: false, error: error.message, code: error.code };
+  const r = data as { tech_id: string; created: boolean; already: boolean };
+  return { ok: true, techId: r.tech_id, created: r.created, already: r.already };
 }

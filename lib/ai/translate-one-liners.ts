@@ -25,10 +25,18 @@ const SYSTEM = [
   '답은 JSON 배열 한 개로만 한다: [{"id": "넘긴 id 그대로", "ko": "번역"}]. 넘긴 줄마다 한 항목이고, 설명 · 머리말 · 코드 블록 표시는 쓰지 않는다.',
 ].join("\n");
 
-/** 화면용 한 줄 설명 묶음(지도 · 기술 상세가 같은 이름으로 내보낸다): 한국어는 지금 원문을 번역한 것만, 원문 · 출처는 [원문 보기]용 */
-export function koOf(r: KoColumns & { one_liner_source?: string | null; one_liner_ko_at?: string | null }): { oneLinerKo: string | null; oneLinerKoAt: string | null; oneLinerKoSrc: string | null; oneLinerSource: string | null } {
+/** 한국어 한 줄의 종류: 공식 설명을 번역한 것(AI 번역) 또는 수집함에서 주인이 올린 AI 요약(summary_ko, ADR 0049) */
+export type KoKind = "translation" | "summary";
+
+/** 화면용 한 줄 설명 묶음(지도 · 기술 상세가 같은 이름으로 내보낸다): 한국어는 지금 원문을 번역한 것이 먼저, 없으면 수집함 AI 요약(종류를 함께 넘겨
+ *  화면이 "AI 번역" · "AI 요약"을 나눠 보인다). 원문 · 출처는 [원문 보기]용 */
+export function koOf(r: KoColumns & { one_liner_source?: string | null; one_liner_ko_at?: string | null; summary_ko?: string | null }): { oneLinerKo: string | null; oneLinerKoAt: string | null; oneLinerKoSrc: string | null; oneLinerSource: string | null; oneLinerKoKind: KoKind | null } {
   const ko = currentKo(r);
-  return { oneLinerKo: ko, oneLinerKoAt: ko ? r.one_liner_ko_at ?? null : null, oneLinerKoSrc: ko ? r.one_liner_ko_src ?? null : null, oneLinerSource: r.one_liner_source ?? null };
+  const summary = ko ? null : r.summary_ko?.trim() || null;
+  return {
+    oneLinerKo: ko ?? summary, oneLinerKoAt: ko ? r.one_liner_ko_at ?? null : null, oneLinerKoSrc: ko ? r.one_liner_ko_src ?? null : null, oneLinerSource: r.one_liner_source ?? null,
+    oneLinerKoKind: ko ? "translation" : summary ? "summary" : null,
+  };
 }
 
 /** 번역이 필요한 줄: 원문이 있고, 한국어가 없거나 번역한 원문(one_liner_ko_src)이 지금 원문과 다르다 */

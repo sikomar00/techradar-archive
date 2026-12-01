@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NO_FIXED_VERSION_MESSAGE } from "../alerts/validate-judgment.ts";
-import { DANGER_CANDIDATE_MESSAGE, readMarkForTech, saveMark } from "./marks.ts";
+import { DANGER_CANDIDATE_MESSAGE, markInterestIfUnmarked, readMarkForTech, saveMark } from "./marks.ts";
 
 type Row = Record<string, unknown>;
 
@@ -88,4 +88,24 @@ test("기술 상세 판단 줄: 내 표시는 본인 것만, 등급은 DB 규칙
 test("기술 상세 판단 줄: 표시나 등급을 못 읽으면 던진다(빈 단추로 보이지 않게, 불변 2)", async () => {
   await assert.rejects(readMarkForTech(readDb({ tech_marks: { data: null, error: "denied" }, technologies: { data: { grade: "pass" } } }).db, "u", "t"), /내 판단 표시를 읽지 못함/);
   await assert.rejects(readMarkForTech(readDb({ technologies: { data: null } }).db, "u", "t"), /기술 등급을 읽지 못함/);
+});
+
+test("수집함 관심 표시: 내 표시가 없을 때만 관심으로, 있으면 그대로(적용 후보를 내리지 않음), 못 읽으면 실패", async () => {
+  const make = (mark: { data: unknown; error: { message: string } | null }, rpcData: unknown = []) => {
+    const rpcs: Row[] = [];
+    const filters: [string, unknown][] = [];
+    const b: Record<string, unknown> = { select: () => b, eq: (k: string, v: unknown) => (filters.push([k, v]), b), maybeSingle: async () => mark };
+    const db = { from: (t: string) => (assert.equal(t, "tech_marks"), b), rpc: async (name: string, args: Row) => (rpcs.push({ name, ...args }), { data: rpcData, error: null }) } as unknown as SupabaseClient;
+    return { db, rpcs, filters };
+  };
+  const none = make({ data: null, error: null }, ["alert-1"]);
+  assert.deepEqual(await markInterestIfUnmarked(none.db, "u1", "t1"), { outcome: "set", judgedAlerts: ["alert-1"] });
+  assert.deepEqual(none.filters, [["user_id", "u1"], ["tech_id", "t1"]]);
+  assert.deepEqual(none.rpcs, [{ name: "set_tech_mark", p_tech_id: "t1", p_status: "interest", p_reason: null }]);
+  const has = make({ data: { status: "candidate" }, error: null });
+  assert.deepEqual(await markInterestIfUnmarked(has.db, "u1", "t1"), { outcome: "kept", judgedAlerts: [] });
+  assert.equal(has.rpcs.length, 0);
+  const broken = make({ data: null, error: { message: "boom" } });
+  assert.deepEqual(await markInterestIfUnmarked(broken.db, "u1", "t1"), { outcome: "failed", judgedAlerts: [] });
+  assert.equal(broken.rpcs.length, 0);
 });

@@ -55,3 +55,13 @@ export async function countCandidates(db: SupabaseClient, userId: string): Promi
   try { return (await readCandidateIds(db, userId)).size; }
   catch (e) { console.error("메뉴: 담은 기술 수를 읽지 못함", maskSecrets(e instanceof Error ? e.message : String(e))); return null; }
 }
+
+/** 수집함에서 지도로 올린 기술에 '관심' 표시(ADR 0049). 이미 내 표시(관심 · 적용 후보 · 보류)가 있으면 덮어쓰지 않는다(적용 후보를 관심으로 내리지 않게).
+ *  사용자 토큰 클라이언트로 부른다(set_tech_mark가 auth.uid()를 씀). kept = 이미 표시가 있어 그대로, failed = 못 읽음 · 저장 실패 */
+export async function markInterestIfUnmarked(db: SupabaseClient, userId: string, techId: string): Promise<{ outcome: "set" | "kept" | "failed"; judgedAlerts: string[] }> {
+  const cur = await db.from("tech_marks").select("status").eq("user_id", userId).eq("tech_id", techId).maybeSingle();
+  if (cur.error) { console.error("내 판단 표시를 읽지 못함", maskSecrets(cur.error.message)); return { outcome: "failed", judgedAlerts: [] }; }
+  if (cur.data) return { outcome: "kept", judgedAlerts: [] };
+  const saved = await saveMark(db, { techId, status: "interest", reason: "" });
+  return saved.ok ? { outcome: "set", judgedAlerts: saved.judgedAlerts } : { outcome: "failed", judgedAlerts: [] };
+}
