@@ -30,6 +30,7 @@ function fakeDb(w: World) {
     if (c.table === "ai_calls" && c.op === "insert") return { data: { id: "slot" }, error: null };
     if (c.table === "ai_calls" && c.op === "update") return { data: null, error: null };
     if (c.table === "technologies") {
+      if (c.filters.some((f) => f[1] === "repo_url")) return { data: [], error: null }; // 저장소 주소로는 지도에 없음
       const name = c.filters.find((f) => f[1] === "display_name")?.[2] as string | undefined;
       const id = name ? w.techByName?.[name] : undefined;
       return { data: id ? [{ id }] : [], error: null };
@@ -81,12 +82,14 @@ test("링크를 읽어 AI로 뽑고, 규칙 분류 · 지도 대조를 붙여 �
   ] }));
   assert.deepEqual(await processNextInboxItem(deps(db, ai, async () => PAGE), OWNER), { status: "done", itemId: "item-1", tools: 2 });
   assert.match(prompts[0], /백엔드·데이터 › 데이터베이스\nAI 작업 방식 › 메모리·컨텍스트/);
+  // GitHub 저장소 카드라 "같은 저장소 + 같은 이름"도 물었다
+  assert.ok(calls.some((c) => c.table === "technologies" && c.filters.some((f) => f[1] === "repo_url" && f[2] === "https://github.com/acme/pg-mcp") && c.filters.some((f) => f[1] === "display_name" && f[2] === "Mem0")));
   const slot = calls.find((c) => c.table === "ai_calls" && c.op === "insert");
   assert.equal((slot?.payload as { purpose: string }).purpose, "inbox");
   assert.deepEqual(rpcs, [{ name: "inbox_save_extracts", args: { p_item: "item-1", p_owner: OWNER, p_title: "acme/pg-mcp", p_extracts: [
     // 규칙(postgres)이 AI 제안보다 먼저
-    { name: "pg-mcp", one_liner: "Postgres를 읽기 전용으로 여는 MCP 서버", clue: "https://github.com/acme/pg-mcp", type: "mcp", category_id: "c-db", category_by: "rule", tech_id: null, map_checked: true },
-    { name: "Mem0", one_liner: "AI 기억 저장소", clue: null, type: null, category_id: "c-mem", category_by: "ai", tech_id: "tech-mem0", map_checked: true },
+    { name: "pg-mcp", one_liner: "Postgres를 읽기 전용으로 여는 MCP 서버", clue: "https://github.com/acme/pg-mcp", type: "mcp", category_id: "c-db", category_by: "rule", tech_id: null, map_checked: true, map_by: null },
+    { name: "Mem0", one_liner: "AI 기억 저장소", clue: null, type: null, category_id: "c-mem", category_by: "ai", tech_id: "tech-mem0", map_checked: true, map_by: "name" },
   ] } }]);
 });
 
