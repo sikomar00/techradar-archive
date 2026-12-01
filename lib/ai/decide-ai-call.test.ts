@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decideAiCall, startOfKoreanDay, type AiCallState } from "./decide-ai-call.ts";
+import { decideAiCall, INBOX_PER_USER_PER_DAY, startOfKoreanDay, type AiCallState } from "./decide-ai-call.ts";
 
 // SPEC-9: 대응안 초안은 변경마다 1번, 적용 시나리오는 사용자당 하루 5번, 서비스 전체 하루 200번.
 const fresh: AiCallState = { changeHasDraft: false, userCallsToday: 0, serviceCallsToday: 0 };
@@ -47,4 +47,11 @@ test("청사진 점검은 사람당 하루 3번까지(3번째는 되고 4번째�
 test("청사진 점검도 서비스 전체 하루 200번에 묶인다", () => {
   assert.deepEqual(decideAiCall("blueprint_check", { ...fresh, serviceCallsToday: 199 }), { allow: true });
   assert.deepEqual(decideAiCall("blueprint_check", { ...fresh, serviceCallsToday: 200 }), { allow: false, reason: "service_limit" });
+});
+
+test("수집함 정리는 사람당 하루 60번까지, 서비스 전체 200번에도 묶인다(PRD-NF12)", () => {
+  assert.equal(INBOX_PER_USER_PER_DAY, 60);
+  assert.deepEqual(decideAiCall("inbox", { ...fresh, userCallsToday: 59 }), { allow: true });
+  assert.deepEqual(decideAiCall("inbox", { ...fresh, userCallsToday: 60 }), { allow: false, reason: "user_limit" });
+  assert.deepEqual(decideAiCall("inbox", { ...fresh, serviceCallsToday: 200 }), { allow: false, reason: "service_limit" });
 });

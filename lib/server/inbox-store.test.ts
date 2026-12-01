@@ -4,10 +4,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { addPastedLinks, listInboxItems } from "./inbox-store.ts";
 
 type Answer = { data: unknown; error: { message: string } | null };
-type Call = { table: string; op: string; rows?: unknown; options?: unknown; select?: string; filters: [string, unknown][]; order?: unknown; limit?: number };
+type Call = { table: string; op: string; rows?: unknown; options?: unknown; select?: string; filters: [string, unknown][]; order?: unknown; limit?: number; in?: [string, unknown] };
 
 // 가짜 DB: 요청 모양을 남기고 정해 둔 답을 준다(taste-store.test.ts와 같은 방식)
-function fakeDb(answer: Answer) {
+function fakeDb(answerOf: Answer | ((table: string) => Answer)) {
+  const answer = (table: string) => (typeof answerOf === "function" ? answerOf(table) : answerOf);
   const calls: Call[] = [];
   const db = {
     from(table: string) {
@@ -19,7 +20,8 @@ function fakeDb(answer: Answer) {
         eq: (c: string, v: unknown) => (call.filters.push([c, v]), builder),
         order: (c: string, o: unknown) => ((call.order = [c, o]), builder),
         limit: (n: number) => ((call.limit = n), builder),
-        then: (resolve: (a: Answer) => unknown) => resolve(answer),
+        in: (c: string, v: unknown) => ((call.in = [c, v]), builder),
+        then: (resolve: (a: Answer) => unknown) => resolve(answer(table)),
       };
       return builder;
     },
@@ -56,13 +58,42 @@ test("빈 목록은 DB를 부르지 않는다", async () => {
 });
 
 test("목록은 주인 것 중 예시가 아닌 줄만, 최근 것부터 읽는다", async () => {
-  const row = { id: "i1", created_at: "2026-12-01T01:00:00Z", kind: "link", url: "https://a.example/1", status: "pending", note: null, fail_reason: null };
-  const { db, calls } = fakeDb({ data: [row], error: null });
+  const row = { id: "i1", created_at: "2026-12-01T01:00:00Z", kind: "link", url: "https://a.example/1", title: null, status: "pending", note: null, fail_reason: null };
+  const { db, calls } = fakeDb((t) => ({ data: t === "inbox_items" ? [row] : [], error: null }));
   const items = await listInboxItems(db, OWNER);
-  assert.deepEqual(items, [{ id: "i1", createdAt: "2026-12-01T01:00:00Z", kind: "link", url: "https://a.example/1", status: "pending", note: null, failReason: null }]);
+  assert.deepEqual(items, [{ id: "i1", createdAt: "2026-12-01T01:00:00Z", kind: "link", url: "https://a.example/1", title: null, status: "pending", note: null, failReason: null, tools: [] }]);
   assert.deepEqual(calls[0].filters, [["owner_id", OWNER], ["is_example", false]]);
   assert.deepEqual(calls[0].order, ["created_at", { ascending: false }]);
   assert.ok(calls[0].limit && calls[0].limit > 0);
+  assert.deepEqual(calls[1].in, ["item_id", ["i1"]]); // 뽑은 도구는 읽은 카드의 것만
+  assert.equal(calls.length, 2); // 분류가 붙은 도구가 없으면 분류 표는 읽지 않는다
+});
+
+test("뽑은 도구: 분류 이름(큰 › 세부), 지도 대조, 다른 카드에도 있는 이름 표시", async () => {
+  const rows = [
+    { id: "i1", created_at: "2026-12-01T02:00:00Z", kind: "link", url: "https://a.example/1", title: "글 1", status: "review", note: null, fail_reason: null },
+    { id: "i2", created_at: "2026-12-01T01:00:00Z", kind: "link", url: "https://a.example/2", title: "글 2", status: "review", note: null, fail_reason: null },
+  ];
+  const extracts = [
+    { item_id: "i1", name: "Mem0", one_liner: "기억", clue: null, type: "sdk", category_id: "c-mem", category_by: "ai", tech_id: "t1", map_checked: true },
+    { item_id: "i1", name: "pg-mcp", one_liner: null, clue: null, type: null, category_id: null, category_by: null, tech_id: null, map_checked: false },
+    { item_id: "i2", name: "mem0", one_liner: null, clue: null, type: null, category_id: null, category_by: null, tech_id: null, map_checked: true },
+  ];
+  const cats = [{ id: "big", name: "AI 작업 방식", parent_id: null }, { id: "c-mem", name: "메모리·컨텍스트", parent_id: "big" }];
+  const { db } = fakeDb((t) => ({ data: t === "inbox_items" ? rows : t === "inbox_extracts" ? extracts : cats, error: null }));
+  const [first, second] = await listInboxItems(db, OWNER);
+  assert.equal(first.title, "글 1");
+  assert.deepEqual(first.tools, [
+    { name: "Mem0", oneLiner: "기억", clue: null, type: "sdk", category: "AI 작업 방식 › 메모리·컨텍스트", categoryBy: "ai", techId: "t1", mapChecked: true, elsewhere: true },
+    { name: "pg-mcp", oneLiner: null, clue: null, type: null, category: null, categoryBy: null, techId: null, mapChecked: false, elsewhere: false },
+  ]);
+  assert.equal(second.tools[0].elsewhere, true);
+});
+
+test("뽑은 도구를 못 읽어도 오류를 던진다(도구 없음으로 보이지 않게, 불변 2)", async () => {
+  const row = { id: "i1", created_at: "x", kind: "link", url: "u", title: null, status: "review", note: null, fail_reason: null };
+  const { db } = fakeDb((t) => (t === "inbox_items" ? { data: [row], error: null } : { data: null, error: { message: "boom" } }));
+  await assert.rejects(listInboxItems(db, OWNER), /뽑은 도구를 읽지 못함/);
 });
 
 test("목록을 못 읽으면 빈 목록이 아니라 오류를 던진다(못 읽음을 '없음'으로 단정하지 않음, 불변 2)", async () => {

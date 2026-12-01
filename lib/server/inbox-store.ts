@@ -5,14 +5,21 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 // 주인 id로 한 번 더 거른다: 서비스 키는 RLS를 건너뛰므로 여기가 마지막 거름망이다.
 
 export type InboxStatus = "pending" | "review" | "promoted" | "discarded" | "failed";
+/** 카드에서 뽑은 도구 하나(2단계). category = "큰 갈래 › 세부 갈래", elsewhere = 같은 이름이 다른 카드에도 있음(PRD-F56) */
+export type InboxTool = {
+  name: string; oneLiner: string | null; clue: string | null; type: string | null;
+  category: string | null; categoryBy: "rule" | "ai" | null; techId: string | null; mapChecked: boolean; elsewhere: boolean;
+};
 export type InboxItem = {
   id: string;
   createdAt: string;
   kind: "link" | "image";
   url: string | null;
+  title: string | null;
   status: InboxStatus;
   note: string | null;
   failReason: string | null;
+  tools: InboxTool[];
 };
 export type AddLinksResult = { ok: true; added: number; already: number } | { ok: false; error: string };
 
@@ -32,23 +39,97 @@ export async function addPastedLinks(db: SupabaseClient, ownerId: string, urls: 
   return { ok: true, added, already: urls.length - added };
 }
 
-/** 주인의 카드(예시 제외), 최근 것부터. 못 읽으면 던진다(빈 목록으로 단정하지 않음, 불변 2) */
+/** 주인의 카드(예시 제외)와 뽑은 도구, 최근 것부터. 못 읽으면 던진다(빈 목록으로 단정하지 않음, 불변 2) */
 export async function listInboxItems(db: SupabaseClient, ownerId: string): Promise<InboxItem[]> {
   const { data, error } = await db
     .from("inbox_items")
-    .select("id, created_at, kind, url, status, note, fail_reason")
+    .select("id, created_at, kind, url, title, status, note, fail_reason")
     .eq("owner_id", ownerId)
     .eq("is_example", false)
     .order("created_at", { ascending: false })
     .limit(LIST_LIMIT);
   if (error) throw new Error(`수집함을 읽지 못함: ${error.message}`);
-  return (data ?? []).map((row) => ({
+  const rows = data ?? [];
+  if (rows.length === 0) return [];
+  const tools = await readTools(db, rows.map((r) => r.id));
+  return rows.map((row) => ({
     id: row.id,
     createdAt: row.created_at,
     kind: row.kind,
     url: row.url,
+    title: row.title ?? null,
     status: row.status,
     note: row.note,
     failReason: row.fail_reason,
+    tools: tools.get(row.id) ?? [],
   }));
+}
+
+type ExtractRow = { item_id: string; name: string; one_liner: string | null; clue: string | null; type: string | null; category_id: string | null; category_by: "rule" | "ai" | null; tech_id: string | null; map_checked: boolean };
+
+async function readTools(db: SupabaseClient, itemIds: string[]): Promise<Map<string, InboxTool[]>> {
+  const ex = await db.from("inbox_extracts")
+    .select("item_id, name, one_liner, clue, type, category_id, category_by, tech_id, map_checked")
+    .in("item_id", itemIds)
+    .order("position", { ascending: true });
+  if (ex.error) throw new Error(`뽑은 도구를 읽지 못함: ${ex.error.message}`);
+  const extracts = (ex.data ?? []) as ExtractRow[];
+  const labels = extracts.some((e) => e.category_id) ? await categoryLabels(db) : new Map<string, string>();
+  // 같은 도구 이름이 몇 개의 카드에 나오는지(한 카드 안의 겹침은 세지 않음)
+  const cardsByName = new Map<string, Set<string>>();
+  for (const e of extracts) {
+    const key = e.name.toLowerCase();
+    cardsByName.set(key, (cardsByName.get(key) ?? new Set()).add(e.item_id));
+  }
+  const out = new Map<string, InboxTool[]>();
+  for (const e of extracts) {
+    const list = out.get(e.item_id) ?? [];
+    list.push({
+      name: e.name, oneLiner: e.one_liner, clue: e.clue, type: e.type,
+      category: e.category_id ? labels.get(e.category_id) ?? null : null, categoryBy: e.category_id ? e.category_by : null,
+      techId: e.tech_id, mapChecked: e.map_checked, elsewhere: (cardsByName.get(e.name.toLowerCase())?.size ?? 0) > 1,
+    });
+    out.set(e.item_id, list);
+  }
+  return out;
+}
+
+async function categoryLabels(db: SupabaseClient): Promise<Map<string, string>> {
+  const { data, error } = await db.from("categories").select("id, name, parent_id");
+  if (error) throw new Error(`분류 이름을 읽지 못함: ${error.message}`);
+  const rows = (data ?? []) as { id: string; name: string; parent_id: string | null }[];
+  const names = new Map(rows.map((r) => [r.id, r.name]));
+  return new Map(rows.map((r) => [r.id, r.parent_id && names.has(r.parent_id) ? `${names.get(r.parent_id)} › ${r.name}` : r.name]));
+}
+
+// ───────── 2단계: 카드 정리(lib/server/inbox-process.ts)가 쓰는 읽기 · 쓰기. 모두 주인 id · 예시 아님으로 거른다
+
+/** 가장 오래된 "정리 전" 링크 카드. 못 읽으면 던진다 */
+export async function nextPendingItem(db: SupabaseClient, ownerId: string): Promise<{ id: string; url: string | null } | null> {
+  const { data, error } = await db.from("inbox_items").select("id, url")
+    .eq("owner_id", ownerId).eq("is_example", false).eq("status", "pending").eq("kind", "link")
+    .order("created_at", { ascending: true }).limit(1);
+  if (error) throw new Error(`정리할 카드를 읽지 못함: ${error.message}`);
+  return (data?.[0] as { id: string; url: string | null } | undefined) ?? null;
+}
+
+/** "정리 전" 카드를 "실패"로(이유와 함께, PRD-F58). 못 고쳤으면 false */
+export async function markItemFailed(db: SupabaseClient, ownerId: string, itemId: string, reason: string): Promise<boolean> {
+  const { error } = await db.from("inbox_items").update({ status: "failed", fail_reason: reason.slice(0, 300) })
+    .eq("id", itemId).eq("owner_id", ownerId).eq("is_example", false).eq("status", "pending");
+  return !error;
+}
+
+/** 실패 카드를 다시 "정리 전"으로(PRD-F58). 내 카드 · 실패 상태만 */
+export async function retryInboxItem(db: SupabaseClient, ownerId: string, itemId: string): Promise<boolean> {
+  const { data, error } = await db.from("inbox_items").update({ status: "pending", fail_reason: null })
+    .eq("id", itemId).eq("owner_id", ownerId).eq("is_example", false).eq("status", "failed").select("id");
+  return !error && (data?.length ?? 0) === 1;
+}
+
+/** 남은 "정리 전" 링크 카드 수. 못 세면 null */
+export async function countPendingItems(db: SupabaseClient, ownerId: string): Promise<number | null> {
+  const { count, error } = await db.from("inbox_items").select("id", { count: "exact", head: true })
+    .eq("owner_id", ownerId).eq("is_example", false).eq("status", "pending").eq("kind", "link");
+  return error ? null : count ?? 0;
 }

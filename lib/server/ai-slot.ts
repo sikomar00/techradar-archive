@@ -21,15 +21,21 @@ export async function countToday(db: SupabaseClient, userId: string, purpose: Ai
   return rowsOrThrow(await db.from("ai_calls").select("id").eq("user_id", userId).eq("purpose", purpose).gte("created_at", startOfKoreanDay(now)), "오늘 호출 수를 읽지 못함").length;
 }
 
+/** 오늘 내 수 · 전체 수로 한도를 본다. 못 세면 던진다. 비싼 재료(링크 읽기 등)를 읽기 전에 미리 볼 때도 쓴다(수집함 2단계) */
+export async function checkAiRoom(db: SupabaseClient, userId: string, purpose: AiPurpose, now: Date): Promise<"ok" | "user_limit" | "service_limit"> {
+  const [mine, service] = await Promise.all([
+    countToday(db, userId, purpose, now),
+    db.from("ai_calls").select("id").gte("created_at", startOfKoreanDay(now)).then((r) => rowsOrThrow(r, "오늘 호출 수를 읽지 못함").length),
+  ]);
+  const decision = decideAiCall(purpose, { changeHasDraft: false, userCallsToday: mine, serviceCallsToday: service });
+  return decision.allow ? "ok" : decision.reason === "user_limit" ? "user_limit" : "service_limit";
+}
+
 export async function askWithSlot<T>(deps: SlotDeps, a: Ask<T>): Promise<SlotResult<T>> {
   const now = a.now ?? new Date(), db = deps.serviceDb;
   try {
-    const [mine, service] = await Promise.all([
-      countToday(db, a.userId, a.purpose, now),
-      db.from("ai_calls").select("id").gte("created_at", startOfKoreanDay(now)).then((r) => rowsOrThrow(r, "오늘 호출 수를 읽지 못함").length),
-    ]);
-    const decision = decideAiCall(a.purpose, { changeHasDraft: false, userCallsToday: mine, serviceCallsToday: service });
-    if (!decision.allow) return { status: "refused", reason: decision.reason === "user_limit" ? "user_limit" : "service_limit" };
+    const room = await checkAiRoom(db, a.userId, a.purpose, now);
+    if (room !== "ok") return { status: "refused", reason: room };
     if (!deps.ai) return { status: "refused", reason: "not_configured" };
     let prompt: AiPrompt;
     try { prompt = await a.build(); } catch (error) {
