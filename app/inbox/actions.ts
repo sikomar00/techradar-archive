@@ -1,5 +1,5 @@
 "use server";
-// 수집함 붙여 넣기 저장(PRD-F59, IA-28) · 카드 정리(PRD-F53 · F55 · F56) · 다시 시도(PRD-F58). 주인만(PRD-F51): 화면이 버튼을 숨겨도 여기서 다시 막는다(불변 5).
+// 수집함 붙여 넣기 저장(PRD-F59, IA-28) · 카드 정리(PRD-F53 · F55 · F56) · 다시 시도(PRD-F58) · 실패 카드에 본문 글 붙이기(ADR 0047). 주인만(PRD-F51): 화면이 버튼을 숨겨도 여기서 다시 막는다(불변 5).
 // inbox_items는 RLS로 사용자 토큰을 모두 막으므로, 주인 확인 뒤에만 서비스 키로 쓴다(PRD-NF9).
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -10,7 +10,7 @@ import { getCurrentUser, isLoginPreview } from "@/lib/server/current-user";
 import { createAiClient } from "@/lib/server/ai-provider";
 import { processNextInboxItem } from "@/lib/server/inbox-process";
 import { defaultReadLinkDeps, readInboxLink } from "@/lib/server/inbox-read-link";
-import { addPastedLinks, countPendingItems, retryInboxItem } from "@/lib/server/inbox-store";
+import { addPastedLinks, attachInboxText, BODY_MAX, countPendingItems, retryInboxItem } from "@/lib/server/inbox-store";
 import { isOwner, OWNER_ONLY } from "@/lib/server/owner";
 import { getServiceSupabase } from "@/lib/server/service-supabase";
 
@@ -71,4 +71,17 @@ export async function retryInboxAction(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   if (!db || !/^[0-9a-f-]{36}$/i.test(id)) return;
   if (await retryInboxItem(db, user.id, id)) revalidatePath("/inbox");
+}
+
+// 서버가 못 읽은 링크(노션 등)의 실패 카드에 주인이 본문 글을 붙여 넣는다 → 그 카드가 "정리 전"으로 돌아가 그 글로 정리된다(ADR 0047).
+// 화면 입력칸이 길이를 막지만, 여기서 다시 다듬고 거른다(앞뒤 공백 제거, 빈 글 · 2만 자 넘는 글은 저장하지 않음)
+export async function attachInboxTextAction(formData: FormData): Promise<void> {
+  const user = await getCurrentUser();
+  if (!user || (await isLoginPreview())) return;
+  if (!isOwner(user.id)) return;
+  const db = getServiceSupabase();
+  const id = String(formData.get("id") ?? "");
+  const body = String(formData.get("body") ?? "").replace(/\r\n?/g, "\n").trim();
+  if (!db || !/^[0-9a-f-]{36}$/i.test(id) || body.length === 0 || body.length > BODY_MAX) return;
+  if (await attachInboxText(db, user.id, id, body)) revalidatePath("/inbox");
 }

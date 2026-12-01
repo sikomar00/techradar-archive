@@ -8,7 +8,7 @@ import type { LinkRead } from "./inbox-read-link.ts";
 import { LinkReadError } from "./safe-fetch.ts";
 
 type Call = { table: string; op: string; filters: [string, string, unknown][]; payload?: unknown };
-type World = { pending?: { id: string; url: string }[]; aiCallsToday?: number; techByName?: Record<string, string>; rpcError?: { code?: string; message: string } | null };
+type World = { pending?: { id: string; url: string; body?: string | null }[]; aiCallsToday?: number; techByName?: Record<string, string>; rpcError?: { code?: string; message: string } | null };
 
 const OWNER = "owner-1";
 const CATEGORIES = [
@@ -153,4 +153,24 @@ test("다시 시도: 내 카드 중 '실패'만 '정리 전'으로", async () =>
   assert.equal(await retryInboxItem(db, OWNER, "item-9"), true);
   assert.deepEqual(calls[0].payload, { status: "pending", fail_reason: null });
   assert.deepEqual(calls[0].filters, [["eq", "id", "item-9"], ["eq", "owner_id", OWNER], ["eq", "is_example", false], ["eq", "status", "failed"]]);
+});
+
+test("붙여 넣은 본문이 있으면 링크를 읽지 않고 그 글로 정리한다(노션 · 인스타그램 카드도)", async () => {
+  const BODY = "이번 주 써 본 것: Mem0로 에이전트 기억을 붙였다. 설치는 pip install mem0ai";
+  for (const url of ["https://acme.notion.site/tools-123", "https://www.instagram.com/reel/x"]) {
+    const { db, rpcs } = fakeDb({ pending: [{ id: "n1", url, body: BODY }] });
+    const { ai, prompts } = fakeAi(JSON.stringify({ tools: [{ name: "Mem0", one_liner: "AI 기억 저장소", clue: "mem0ai" }] }));
+    assert.deepEqual(await processNextInboxItem(deps(db, ai, NO_READ), OWNER), { status: "done", itemId: "n1", tools: 1 });
+    assert.match(prompts[0], /붙여 넣은 본문:\n이번 주 써 본 것/);
+    const args = rpcs[0].args as { p_title: unknown; p_extracts: { name: string; clue: string | null }[] };
+    assert.equal(args.p_title, null);
+    assert.deepEqual(args.p_extracts.map((e) => [e.name, e.clue]), [["Mem0", "mem0ai"]]); // 단서는 붙여 넣은 글에 있는 글자라 남는다
+  }
+});
+
+test("본문이 공백뿐이면 없는 것으로 보고 링크를 읽는다", async () => {
+  const { db } = fakeDb({ pending: [{ id: "item-1", url: ONE.url, body: "   " }] });
+  let read = 0;
+  await processNextInboxItem(deps(db, fakeAi('{"tools":[]}').ai, async () => (read++, PAGE)), OWNER);
+  assert.equal(read, 1);
 });

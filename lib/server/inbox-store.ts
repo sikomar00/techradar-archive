@@ -109,13 +109,29 @@ async function categoryLabels(db: SupabaseClient): Promise<Map<string, string>> 
 
 // ───────── 2단계: 카드 정리(lib/server/inbox-process.ts)가 쓰는 읽기 · 쓰기. 모두 주인 id · 예시 아님으로 거른다
 
-/** 가장 오래된 "정리 전" 링크 카드. 못 읽으면 던진다 */
-export async function nextPendingItem(db: SupabaseClient, ownerId: string): Promise<{ id: string; url: string | null } | null> {
-  const { data, error } = await db.from("inbox_items").select("id, url")
+export type PendingItem = { id: string; url: string | null; body: string | null };
+
+/** 가장 오래된 "정리 전" 링크 카드(붙여 넣은 본문이 있으면 함께). 못 읽으면 던진다 */
+export async function nextPendingItem(db: SupabaseClient, ownerId: string): Promise<PendingItem | null> {
+  const read = (columns: string) => db.from("inbox_items").select(columns)
     .eq("owner_id", ownerId).eq("is_example", false).eq("status", "pending").eq("kind", "link")
     .order("created_at", { ascending: true }).limit(1);
-  if (error) throw new Error(`정리할 카드를 읽지 못함: ${error.message}`);
-  return (data?.[0] as { id: string; url: string | null } | undefined) ?? null;
+  let res = await read("id, url, body");
+  // body 칸이 아직 없는 DB(마이그레이션 202612011500 전)면 그 칸 없이: 붙여 넣은 글이 있을 수 없다(#135 방식)
+  if (res.error?.code === "42703") res = await read("id, url");
+  if (res.error) throw new Error(`정리할 카드를 읽지 못함: ${res.error.message}`);
+  const row = res.data?.[0] as unknown as { id: string; url: string | null; body?: string | null } | undefined;
+  return row ? { id: row.id, url: row.url, body: row.body ?? null } : null;
+}
+
+export const BODY_MAX = 20_000;
+
+/** 실패한 링크 카드에 본문 글을 붙여 다시 "정리 전"으로(ADR 0047). 내 카드 · 실패 상태 · 링크 카드만. 글은 1~2만 자로 이미 다듬어 온다 */
+export async function attachInboxText(db: SupabaseClient, ownerId: string, itemId: string, body: string): Promise<boolean> {
+  if (body.length === 0 || body.length > BODY_MAX) return false;
+  const { data, error } = await db.from("inbox_items").update({ body, status: "pending", fail_reason: null })
+    .eq("id", itemId).eq("owner_id", ownerId).eq("is_example", false).eq("status", "failed").eq("kind", "link").select("id");
+  return !error && (data?.length ?? 0) === 1;
 }
 
 /** "정리 전" 카드를 "실패"로(이유와 함께, PRD-F58). 못 고쳤으면 false */

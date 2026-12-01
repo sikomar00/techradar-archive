@@ -30,15 +30,15 @@ test("inbox_items를 직접 부르는 곳은 inbox-store.ts 하나뿐이다(주�
 });
 
 test("수집함을 읽고 쓰는 함수를 부르는 app 파일은 모두 주인 확인을 한다", () => {
-  const callers = sourceFiles("app").filter((path) => /\b(addPastedLinks|listInboxItems|countPendingItems|retryInboxItem|processNextInboxItem)\(/.test(readFileSync(path, "utf8")));
+  const callers = sourceFiles("app").filter((path) => /\b(addPastedLinks|listInboxItems|countPendingItems|retryInboxItem|processNextInboxItem|attachInboxText)\(/.test(readFileSync(path, "utf8")));
   assert.ok(callers.length > 0);
   for (const path of callers) assert.match(readFileSync(path, "utf8"), /isOwner\(user\.id\)/, `${path}: 주인 확인이 없다`);
 });
 
-test("수집함 서버 동작은 함수마다 주인 확인 뒤에만 서비스 키를 만든다(2단계 정리 · 다시 시도 포함)", () => {
+test("수집함 서버 동작은 함수마다 주인 확인 뒤에만 서비스 키를 만든다(2단계 정리 · 다시 시도 · 본문 붙이기 포함)", () => {
   const s = readFileSync("app/inbox/actions.ts", "utf8");
   const bodies = s.split(/\nexport async function /).slice(1);
-  assert.equal(bodies.length, 3);
+  assert.equal(bodies.length, 4);
   for (const body of bodies) {
     const guard = body.search(/if \(!isOwner\(user\.id\)\)/), db = body.indexOf("getServiceSupabase()");
     assert.ok(guard > 0 && db > guard, `${body.slice(0, 40)}: 주인 확인 뒤에 서비스 키`);

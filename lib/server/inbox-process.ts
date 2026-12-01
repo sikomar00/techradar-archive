@@ -1,4 +1,4 @@
-// 수집함 카드 하나 정리(PRD-F53 · F55 · F56 · NF12): 가장 오래된 "정리 전" 링크 카드를 읽고 → AI로 도구를 뽑고 → 분류(규칙 먼저) → 지도 대조 → 한 거래로 저장.
+// 수집함 카드 하나 정리(PRD-F53 · F55 · F56 · NF12): 가장 오래된 "정리 전" 링크 카드를 읽고(붙여 넣은 본문이 있으면 그 글로, ADR 0047) → AI로 도구를 뽑고 → 분류(규칙 먼저) → 지도 대조 → 한 거래로 저장.
 // 부르는 쪽(app/inbox/actions.ts)이 주인 확인 뒤 서비스 키 클라이언트를 넘긴다(불변 5). 화면이 카드를 하나씩 차례로 부른다(함수 시간 · 한도를 카드 단위로).
 // 못 읽은 링크 · AI 실패 · 저장 실패는 카드를 "실패"로 두고 이유를 남긴다(불변 2 · 4: 이전 값은 그대로, "확인 대기"로 표시하지 않음).
 // 한도에 걸리면 카드는 "정리 전" 그대로(PRD-NF12). 한도 · 분류 목록은 링크를 읽기 전에 본다(막힐 카드 때문에 남의 서버를 부르지 않게).
@@ -78,7 +78,9 @@ export async function processNextInboxItem(deps: ProcessDeps, ownerId: string): 
   if (!item?.url) return { status: "idle" };
   const url = item.url;
   const link = linkKindOf(url);
-  if (link.kind === "instagram") return save(db, ownerId, item.id, null, []); // 인스타그램: 읽지 않고 출처로만(카드 화면이 이유를 보여 줌)
+  // 주인이 붙여 넣은 본문이 있으면 링크를 읽지 않고 그 글로 정리한다(ADR 0047, 노션처럼 서버가 못 읽는 페이지). 인스타그램 카드도 마찬가지
+  const pasted = item.body?.trim() ? item.body : null;
+  if (!pasted && link.kind === "instagram") return save(db, ownerId, item.id, null, []); // 인스타그램: 읽지 않고 출처로만(카드 화면이 이유를 보여 줌)
 
   let cats: Awaited<ReturnType<typeof readCategories>>;
   try { cats = await readCategories(db); } catch { return { status: "error", message: "분류 목록을 읽지 못했어요. 카드는 '정리 전'으로 두었어요." }; }
@@ -89,7 +91,8 @@ export async function processNextInboxItem(deps: ProcessDeps, ownerId: string): 
   } catch { return { status: "error", message: ROOM_UNKNOWN }; }
 
   let page: LinkRead;
-  try { page = await deps.readLink(url); } catch (e) {
+  if (pasted) page = { kind: "text", title: null, text: `붙여 넣은 본문:\n${pasted}` };
+  else try { page = await deps.readLink(url); } catch (e) {
     return failed(db, ownerId, item.id, e instanceof LinkReadError ? e.message : UNKNOWN_READ);
   }
   if (page.kind === "source_only") return save(db, ownerId, item.id, null, []);
